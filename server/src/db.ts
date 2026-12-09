@@ -1,0 +1,1038 @@
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+import { addDays, getTodayDateStr } from './utils/dates.js';
+import { seedRecipesIfEmpty, seedThermomixRecipesIfEmpty } from './seedRecipes.js';
+import { seedHomeBookIfEmpty } from './seedHomeBook.js';
+
+const defaultDbPath = path.resolve(process.cwd(), '../data/benmenage.db');
+const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : defaultDbPath;
+
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+export const db = new Database(dbPath);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+export interface RoomRow {
+  id: string;
+  name: string;
+  icon: string;
+  sort_order: number;
+  polygon: string | null;
+  label_x: number | null;
+  label_y: number | null;
+  show_on_plan: number;
+}
+
+export function initDatabase(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'member',
+      avatar_color TEXT NOT NULL DEFAULT '#3D7A5E',
+      receive_emails INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS rooms (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      icon TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      polygon TEXT,
+      label_x REAL,
+      label_y REAL,
+      show_on_plan INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'menage',
+      interval_days INTEGER NOT NULL DEFAULT 7,
+      last_done_at TEXT,
+      last_done_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      next_due_at TEXT NOT NULL,
+      assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      estimated_minutes INTEGER NOT NULL DEFAULT 10,
+      priority TEXT NOT NULL DEFAULT 'normal',
+      email_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+      reminder_grace_days INTEGER,
+      last_reminded_at TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS task_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      user_name TEXT NOT NULL,
+      completed_at TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS stock_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Entretien & Ménage',
+      room_id TEXT REFERENCES rooms(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'ok',
+      default_quantity TEXT NOT NULL DEFAULT '1',
+      notes TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS shopping_lists (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      icon TEXT NOT NULL DEFAULT 'shopping-cart',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS shopping_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      list_id INTEGER NOT NULL REFERENCES shopping_lists(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      quantity TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'Épicerie salée',
+      note TEXT NOT NULL DEFAULT '',
+      checked INTEGER NOT NULL DEFAULT 0,
+      checked_at TEXT,
+      stock_item_id INTEGER REFERENCES stock_items(id) ON DELETE SET NULL,
+      added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS email_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sent_at TEXT NOT NULL,
+      recipients TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      task_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL,
+      error TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS recipes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'Plat',
+      emoji TEXT NOT NULL DEFAULT '🍽️',
+      base_servings INTEGER NOT NULL DEFAULT 2,
+      prep_minutes INTEGER NOT NULL DEFAULT 15,
+      cook_minutes INTEGER NOT NULL DEFAULT 20,
+      steps TEXT NOT NULL DEFAULT '',
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      in_menu INTEGER NOT NULL DEFAULT 0,
+      menu_servings INTEGER NOT NULL DEFAULT 2,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS recipe_ingredients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      amount REAL,
+      unit TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'Épicerie salée',
+      optional INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS home_deadlines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'logement',
+      due_date TEXT NOT NULL,
+      recurrence_months INTEGER NOT NULL DEFAULT 0,
+      remind_days_before INTEGER NOT NULL DEFAULT 30,
+      email_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+      last_reminded_at TEXT,
+      provider TEXT NOT NULL DEFAULT '',
+      reference TEXT NOT NULL DEFAULT '',
+      amount TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      completed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS home_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'infos',
+      value TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
+      pinned INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS checklists (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      emoji TEXT NOT NULL DEFAULT '🧳',
+      description TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS checklist_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      checklist_id INTEGER NOT NULL REFERENCES checklists(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      section TEXT NOT NULL DEFAULT 'Général',
+      checked INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_tasks_room ON tasks(room_id);
+    CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(next_due_at);
+    CREATE INDEX IF NOT EXISTS idx_task_logs_task ON task_logs(task_id);
+    CREATE INDEX IF NOT EXISTS idx_shopping_items_list ON shopping_items(list_id);
+    CREATE INDEX IF NOT EXISTS idx_recipe_ingredients_recipe ON recipe_ingredients(recipe_id);
+    CREATE INDEX IF NOT EXISTS idx_home_deadlines_due ON home_deadlines(due_date);
+    CREATE INDEX IF NOT EXISTS idx_checklist_items_cl ON checklist_items(checklist_id);
+  `);
+
+  migrateRecipesColumns();
+  seedInitialData();
+  seedRecipesIfEmpty(db);
+  seedThermomixRecipesIfEmpty(db);
+  seedHomeBookIfEmpty(db);
+}
+
+function migrateRecipesColumns(): void {
+  const existingCols = new Set(
+    (db.prepare('PRAGMA table_info(recipes)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  const additions: Array<[string, string]> = [
+    ['is_thermomix', 'INTEGER NOT NULL DEFAULT 0'],
+    ['source', "TEXT NOT NULL DEFAULT 'manual'"],
+    ['source_url', "TEXT NOT NULL DEFAULT ''"],
+    ['external_id', 'TEXT'],
+    ['image_url', "TEXT NOT NULL DEFAULT ''"],
+    ['share_token', 'TEXT'],
+    ['utensils', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [col, def] of additions) {
+    if (!existingCols.has(col)) {
+      db.exec(`ALTER TABLE recipes ADD COLUMN ${col} ${def}`);
+    }
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_recipes_external_id ON recipes(external_id)');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_recipes_share_token ON recipes(share_token)');
+}
+
+function seedInitialData(): void {
+  const nowIso = new Date().toISOString();
+  const today = getTodayDateStr();
+
+  // 1. Seed default settings (env vars take precedence on initial seed)
+  const defaultSettings: Record<string, string> = {
+    household_name: "Chez Ben",
+    default_servings: '2',
+    app_url: process.env.APP_URL || 'http://localhost:3000',
+    email_enabled: process.env.EMAIL_ENABLED || 'false',
+    email_check_time: process.env.EMAIL_CHECK_TIME || '08:30',
+    default_grace_days: process.env.DEFAULT_GRACE_DAYS || '0',
+    reminder_cooldown_days: process.env.REMINDER_COOLDOWN_DAYS || '2',
+    email_include_low_stock: 'true',
+    email_mode: 'shared_digest', // 'shared_digest' | 'per_user'
+    smtp_host: process.env.SMTP_HOST || '',
+    smtp_port: process.env.SMTP_PORT || '587',
+    smtp_secure: process.env.SMTP_SECURE || 'false',
+    smtp_user: process.env.SMTP_USER || '',
+    smtp_pass: process.env.SMTP_PASS || '',
+    smtp_from: process.env.SMTP_FROM || "Ben'Ménage <noreply@benmenage.local>",
+    last_scheduler_run_date: '',
+    cookidoo_email: process.env.COOKIDOO_EMAIL || '',
+    cookidoo_password: process.env.COOKIDOO_PASSWORD || '',
+    cookidoo_country: process.env.COOKIDOO_COUNTRY || 'fr',
+    cookidoo_language: process.env.COOKIDOO_LANGUAGE || 'fr-FR',
+    cookidoo_auth_tokens: '',
+    cookidoo_last_user: '',
+  };
+
+  const insertSetting = db.prepare(
+    'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)'
+  );
+  for (const [k, v] of Object.entries(defaultSettings)) {
+    insertSetting.run(k, v);
+  }
+
+  // 2. Seed rooms mapped precisely onto the 576x353 uploaded floor plan
+  const roomCount = (db.prepare('SELECT COUNT(*) as c FROM rooms').get() as { c: number }).c;
+  if (roomCount === 0) {
+    const rooms: RoomRow[] = [
+      {
+        id: 'cuisine',
+        name: 'Cuisine',
+        icon: 'utensils',
+        sort_order: 1,
+        polygon: '11,138 134,138 144,152 144,246 178,246 178,284 58,284 58,261 11,261',
+        label_x: 78,
+        label_y: 205,
+        show_on_plan: 1,
+      },
+      {
+        id: 'salon',
+        name: 'Salon & Salle à manger',
+        icon: 'sofa',
+        sort_order: 2,
+        polygon: '134,42 278,42 278,284 178,284 178,246 144,246 144,152 134,138',
+        label_x: 214,
+        label_y: 168,
+        show_on_plan: 1,
+      },
+      {
+        id: 'balcon',
+        name: 'Balcon / Loggia',
+        icon: 'sun',
+        sort_order: 3,
+        polygon: '100,12 278,12 278,42 134,42 134,138 100,138',
+        label_x: 192,
+        label_y: 27,
+        show_on_plan: 1,
+      },
+      {
+        id: 'entree',
+        name: 'Entrée',
+        icon: 'door-open',
+        sort_order: 4,
+        polygon: '179,286 278,286 278,346 179,346',
+        label_x: 228,
+        label_y: 316,
+        show_on_plan: 1,
+      },
+      {
+        id: 'couloir',
+        name: 'Couloir',
+        icon: 'footprints',
+        sort_order: 5,
+        polygon: '280,224 460,224 460,275 280,275',
+        label_x: 370,
+        label_y: 250,
+        show_on_plan: 1,
+      },
+      {
+        id: 'bureau',
+        name: 'Bureau',
+        icon: 'laptop',
+        sort_order: 6,
+        polygon: '280,42 414,42 414,224 280,224',
+        label_x: 347,
+        label_y: 133,
+        show_on_plan: 1,
+      },
+      {
+        id: 'chambre',
+        name: 'Chambre',
+        icon: 'bed-double',
+        sort_order: 7,
+        polygon: '414,42 561,42 561,224 414,224',
+        label_x: 488,
+        label_y: 133,
+        show_on_plan: 1,
+      },
+      {
+        id: 'salle_de_bain',
+        name: 'Salle de bain',
+        icon: 'bath',
+        sort_order: 8,
+        polygon: '280,277 397,277 397,339 356,339 356,346 280,346',
+        label_x: 336,
+        label_y: 312,
+        show_on_plan: 1,
+      },
+      {
+        id: 'wc',
+        name: 'WC',
+        icon: 'sparkles',
+        sort_order: 9,
+        polygon: '399,277 460,277 460,339 399,339',
+        label_x: 430,
+        label_y: 308,
+        show_on_plan: 1,
+      },
+      {
+        id: 'general',
+        name: 'Maison & Général',
+        icon: 'home',
+        sort_order: 10,
+        polygon: null,
+        label_x: null,
+        label_y: null,
+        show_on_plan: 0,
+      },
+    ];
+
+    const insertRoom = db.prepare(`
+      INSERT INTO rooms (id, name, icon, sort_order, polygon, label_x, label_y, show_on_plan)
+      VALUES (@id, @name, @icon, @sort_order, @polygon, @label_x, @label_y, @show_on_plan)
+    `);
+    for (const r of rooms) insertRoom.run(r);
+  }
+
+  // 3. Seed realistic French household tasks tailored to the apartment + equipment
+  const taskCount = (db.prepare('SELECT COUNT(*) as c FROM tasks').get() as { c: number }).c;
+  if (taskCount === 0) {
+    interface SeedTask {
+      room_id: string;
+      title: string;
+      description: string;
+      category: string;
+      interval_days: number;
+      initial_offset_days: number; // relative to today for natural day-1 experience
+      estimated_minutes: number;
+      priority: 'low' | 'normal' | 'high';
+    }
+
+    const seedTasks: SeedTask[] = [
+      // CUISINE
+      {
+        room_id: 'cuisine',
+        title: 'Nettoyer plaques de cuisson & îlot central',
+        description: 'Dégraisser les plaques, essuyer le plan de travail et les tabourets de l’îlot.',
+        category: 'menage',
+        interval_days: 2,
+        initial_offset_days: 0,
+        estimated_minutes: 10,
+        priority: 'high',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Nettoyer évier, robinetterie & crédence',
+        description: 'Nettoyer l’évier au vinaigre blanc / pierre d’argile et changer le torchon si humide.',
+        category: 'menage',
+        interval_days: 3,
+        initial_offset_days: 1,
+        estimated_minutes: 8,
+        priority: 'normal',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Sortir les poubelles & tri sélectif',
+        description: 'Ordures ménagères, bac jaune, verre et nettoyer le couvercle si besoin.',
+        category: 'poubelles',
+        interval_days: 3,
+        initial_offset_days: -1,
+        estimated_minutes: 5,
+        priority: 'high',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Aspirateur & serpillière cuisine',
+        description: 'Passer sous les plinthes, autour de l’îlot et devant le réfrigérateur.',
+        category: 'menage',
+        interval_days: 5,
+        initial_offset_days: 2,
+        estimated_minutes: 15,
+        priority: 'normal',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Nettoyer micro-ondes & petit électroménager',
+        description: 'Intérieur du micro-ondes (bol d’eau + citron 2 min), grille-pain, cafetière.',
+        category: 'menage',
+        interval_days: 14,
+        initial_offset_days: 6,
+        estimated_minutes: 12,
+        priority: 'normal',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Lave-vaisselle : sel régénérant & liquide de rinçage',
+        description: 'Contrôler les voyants, recharger le sel régénérant et le liquide de rinçage.',
+        category: 'entretien',
+        interval_days: 21,
+        initial_offset_days: 10,
+        estimated_minutes: 5,
+        priority: 'normal',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Lave-vaisselle : nettoyer filtre, bras & cycle à vide',
+        description: 'Rincer le filtre du fond, vérifier les bras d’aspersion, essuyer les joints et lancer un cycle chaud nettoyant.',
+        category: 'entretien',
+        interval_days: 30,
+        initial_offset_days: 15,
+        estimated_minutes: 15,
+        priority: 'normal',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Nettoyer l’intérieur du réfrigérateur',
+        description: 'Trier les aliments ouverts, nettoyer clayettes et bacs à légumes au vinaigre blanc.',
+        category: 'menage',
+        interval_days: 30,
+        initial_offset_days: 12,
+        estimated_minutes: 25,
+        priority: 'normal',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Détartrer bouilloire & cafetière',
+        description: 'Cycle au vinaigre blanc dilué ou acide citrique suivi de 2 rinçages à l’eau claire.',
+        category: 'entretien',
+        interval_days: 30,
+        initial_offset_days: 18,
+        estimated_minutes: 10,
+        priority: 'low',
+      },
+      {
+        room_id: 'cuisine',
+        title: 'Dégraisser la hotte & nettoyer le four',
+        description: 'Passer les filtres métalliques de la hotte au lave-vaisselle et nettoyer le four.',
+        category: 'entretien',
+        interval_days: 60,
+        initial_offset_days: 30,
+        estimated_minutes: 30,
+        priority: 'low',
+      },
+
+      // SALON & SALLE À MANGER
+      {
+        room_id: 'salon',
+        title: 'Nettoyer table à manger & chaises',
+        description: 'Essuyer la table, dépoussiérer les pieds et les dossiers des chaises.',
+        category: 'menage',
+        interval_days: 3,
+        initial_offset_days: 1,
+        estimated_minutes: 8,
+        priority: 'normal',
+      },
+      {
+        room_id: 'salon',
+        title: 'Passer l’aspirateur (salon & salle à manger)',
+        description: 'Sol complet, sous le canapé, autour du fauteuil et de la table.',
+        category: 'menage',
+        interval_days: 4,
+        initial_offset_days: 1,
+        estimated_minutes: 15,
+        priority: 'high',
+      },
+      {
+        room_id: 'salon',
+        title: 'Laver le sol / serpillière salon',
+        description: 'Lavage doux adapté au revêtement, sans détremper.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: 4,
+        estimated_minutes: 15,
+        priority: 'normal',
+      },
+      {
+        room_id: 'salon',
+        title: 'Faire la poussière (meubles, table basse, coin TV/console)',
+        description: 'Chiffon microfibre sur la table basse, le buffet, la TV et la console.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: 3,
+        estimated_minutes: 12,
+        priority: 'normal',
+      },
+      {
+        room_id: 'salon',
+        title: 'Aspirer canapé, fauteuil & coussins',
+        description: 'Aspirer les interstices du canapé, secouer et aérer les coussins/plaids.',
+        category: 'menage',
+        interval_days: 14,
+        initial_offset_days: 8,
+        estimated_minutes: 15,
+        priority: 'low',
+      },
+      {
+        room_id: 'salon',
+        title: 'Nettoyer les baies vitrées & fenêtres du séjour',
+        description: 'Intérieur et extérieur des baies donnant sur le balcon, plus les rails.',
+        category: 'menage',
+        interval_days: 45,
+        initial_offset_days: 22,
+        estimated_minutes: 25,
+        priority: 'low',
+      },
+
+      // BALCON / LOGGIA
+      {
+        room_id: 'balcon',
+        title: 'Arroser les plantes du balcon',
+        description: 'Vérifier l’humidité du terreau (adapter selon la saison et la chaleur).',
+        category: 'plantes',
+        interval_days: 3,
+        initial_offset_days: 0,
+        estimated_minutes: 5,
+        priority: 'high',
+      },
+      {
+        room_id: 'balcon',
+        title: 'Entretien plantes balcon (feuilles mortes, taille, engrais)',
+        description: 'Retirer les feuilles fanées, vérifier l’absence de parasites, apport engrais en saison.',
+        category: 'plantes',
+        interval_days: 14,
+        initial_offset_days: 9,
+        estimated_minutes: 15,
+        priority: 'low',
+      },
+      {
+        room_id: 'balcon',
+        title: 'Balayer & laver le sol du balcon',
+        description: 'Balayer poussières et feuilles, nettoyer les évacuations d’eau.',
+        category: 'menage',
+        interval_days: 14,
+        initial_offset_days: 7,
+        estimated_minutes: 15,
+        priority: 'normal',
+      },
+      {
+        room_id: 'balcon',
+        title: 'Nettoyer coffre extérieur & mobilier balcon',
+        description: 'Essuyer les surfaces exposées à la poussière extérieure.',
+        category: 'entretien',
+        interval_days: 45,
+        initial_offset_days: 25,
+        estimated_minutes: 15,
+        priority: 'low',
+      },
+
+      // ENTRÉE
+      {
+        room_id: 'entree',
+        title: 'Aspirateur & lavage du sol de l’entrée',
+        description: 'Zone très passante : aspirer graviers/poussières et passer la serpillière.',
+        category: 'menage',
+        interval_days: 5,
+        initial_offset_days: 2,
+        estimated_minutes: 8,
+        priority: 'normal',
+      },
+      {
+        room_id: 'entree',
+        title: 'Ranger chaussures, manteaux & placard d’entrée',
+        description: 'Trier le courrier, ranger les paires qui traînent et aérer le placard.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: 4,
+        estimated_minutes: 10,
+        priority: 'low',
+      },
+      {
+        room_id: 'entree',
+        title: 'Secouer / aspirer paillasson & nettoyer porte d’entrée',
+        description: 'Nettoyer la porte et la poignée des deux côtés.',
+        category: 'menage',
+        interval_days: 30,
+        initial_offset_days: 16,
+        estimated_minutes: 10,
+        priority: 'low',
+      },
+
+      // COULOIR
+      {
+        room_id: 'couloir',
+        title: 'Aspirateur & serpillière du couloir',
+        description: 'Nettoyer tout le passage entre le séjour, les chambres et la salle de bain.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: 3,
+        estimated_minutes: 10,
+        priority: 'normal',
+      },
+      {
+        room_id: 'couloir',
+        title: 'Dépoussiérer plinthes, portes & interrupteurs',
+        description: 'Passer un chiffon microfibre sur les plinthes et nettoyer les traces de doigts.',
+        category: 'menage',
+        interval_days: 30,
+        initial_offset_days: 19,
+        estimated_minutes: 12,
+        priority: 'low',
+      },
+
+      // BUREAU
+      {
+        room_id: 'bureau',
+        title: 'Dépoussiérer bureau, écrans & périphériques',
+        description: 'Microfibre sèche sur les écrans, nettoyer clavier, souris et plateau du bureau.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: 3,
+        estimated_minutes: 10,
+        priority: 'normal',
+      },
+      {
+        room_id: 'bureau',
+        title: 'Aspirateur & serpillière bureau',
+        description: 'Passer sous le bureau, autour du vélo et du canapé d’appoint.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: 4,
+        estimated_minutes: 12,
+        priority: 'normal',
+      },
+      {
+        room_id: 'bureau',
+        title: 'Aspirer le canapé d’appoint & aérer',
+        description: 'Aspirer l’assise et dépoussiérer autour de la fenêtre.',
+        category: 'menage',
+        interval_days: 21,
+        initial_offset_days: 14,
+        estimated_minutes: 10,
+        priority: 'low',
+      },
+      {
+        room_id: 'bureau',
+        title: 'Entretien rapide du vélo (pneus, chaîne, poussière)',
+        description: 'Vérifier la pression des pneus, essuyer le cadre et graisser la chaîne si besoin.',
+        category: 'entretien',
+        interval_days: 30,
+        initial_offset_days: 20,
+        estimated_minutes: 15,
+        priority: 'low',
+      },
+
+      // CHAMBRE
+      {
+        room_id: 'chambre',
+        title: 'Aspirateur & lavage sol de la chambre',
+        description: 'Passer sous le lit, autour des tables de chevet et devant le dressing.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: 3,
+        estimated_minutes: 12,
+        priority: 'normal',
+      },
+      {
+        room_id: 'chambre',
+        title: 'Dépoussiérer tables de chevet & dressing',
+        description: 'Essuyer lampes, tables de chevet, rebord de fenêtre et portes du dressing.',
+        category: 'menage',
+        interval_days: 10,
+        initial_offset_days: 5,
+        estimated_minutes: 10,
+        priority: 'normal',
+      },
+      {
+        room_id: 'chambre',
+        title: 'Changer les draps & taies d’oreiller',
+        description: 'Mettre des draps propres et aérer la couette en grand pendant 20 min.',
+        category: 'linge',
+        interval_days: 14,
+        initial_offset_days: 2,
+        estimated_minutes: 15,
+        priority: 'high',
+      },
+      {
+        room_id: 'chambre',
+        title: 'Aspirer & retourner le matelas',
+        description: 'Passer l’aspirateur sur le matelas et inverser tête/pieds (ou face été/hiver).',
+        category: 'entretien',
+        interval_days: 90,
+        initial_offset_days: 45,
+        estimated_minutes: 15,
+        priority: 'low',
+      },
+      {
+        room_id: 'chambre',
+        title: 'Laver protège-matelas, oreillers & couette',
+        description: 'Lavage en machine (ou pressing) pour garder une literie fraîche.',
+        category: 'linge',
+        interval_days: 90,
+        initial_offset_days: 50,
+        estimated_minutes: 20,
+        priority: 'low',
+      },
+
+      // SALLE DE BAIN
+      {
+        room_id: 'salle_de_bain',
+        title: 'Nettoyer vasque, robinet & miroir',
+        description: 'Enlever les traces de calcaire/dentifrice et faire briller le miroir.',
+        category: 'menage',
+        interval_days: 4,
+        initial_offset_days: 1,
+        estimated_minutes: 8,
+        priority: 'normal',
+      },
+      {
+        room_id: 'salle_de_bain',
+        title: 'Nettoyer la douche & paroi vitrée (anticalcaire)',
+        description: 'Paroi vitrée, receveur, pommeau, robinetterie et déboucher la bonde de cheveux.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: -1,
+        estimated_minutes: 15,
+        priority: 'high',
+      },
+      {
+        room_id: 'salle_de_bain',
+        title: 'Laver sol & changer tapis de bain / serviettes',
+        description: 'Passer tapis et serviettes au sale, aspirer et laver le sol.',
+        category: 'linge',
+        interval_days: 7,
+        initial_offset_days: 2,
+        estimated_minutes: 12,
+        priority: 'normal',
+      },
+      {
+        room_id: 'salle_de_bain',
+        title: 'Sèche-linge : filtre peluches & condenseur',
+        description: 'Vider et rincer le filtre fin + nettoyer le condenseur / échangeur.',
+        category: 'entretien',
+        interval_days: 14,
+        initial_offset_days: 6,
+        estimated_minutes: 10,
+        priority: 'normal',
+      },
+      {
+        room_id: 'salle_de_bain',
+        title: 'Lave-linge : nettoyer joint, bac à lessive & filtre vidange',
+        description: 'Essuyer le pli du joint de hublot, laver le tiroir à produits et vérifier le filtre.',
+        category: 'entretien',
+        interval_days: 30,
+        initial_offset_days: 14,
+        estimated_minutes: 15,
+        priority: 'normal',
+      },
+      {
+        room_id: 'salle_de_bain',
+        title: 'Lave-linge : cycle nettoyage tambour à 90°C',
+        description: 'Lancer un cycle coton 90°C à vide avec 1 litre de vinaigre blanc ou percarbonate.',
+        category: 'entretien',
+        interval_days: 60,
+        initial_offset_days: 32,
+        estimated_minutes: 5,
+        priority: 'low',
+      },
+      {
+        room_id: 'salle_de_bain',
+        title: 'Nettoyer la bouche VMC de la salle de bain',
+        description: 'Déclipser la bouche, dépoussiérer et laver à l’eau savonneuse tiède.',
+        category: 'entretien',
+        interval_days: 90,
+        initial_offset_days: 40,
+        estimated_minutes: 10,
+        priority: 'low',
+      },
+
+      // WC
+      {
+        room_id: 'wc',
+        title: 'Nettoyer cuvette, lunette & chasse d’eau',
+        description: 'Gel WC / vinaigre blanc dans la cuvette, désinfecter lunette, abattant et bouton.',
+        category: 'menage',
+        interval_days: 4,
+        initial_offset_days: 1,
+        estimated_minutes: 6,
+        priority: 'high',
+      },
+      {
+        room_id: 'wc',
+        title: 'Laver sol WC, poubelle & stock papier toilette',
+        description: 'Aspirer et laver le sol derrière la cuvette, vider la poubelle et recharger le papier.',
+        category: 'menage',
+        interval_days: 7,
+        initial_offset_days: 3,
+        estimated_minutes: 8,
+        priority: 'normal',
+      },
+      {
+        room_id: 'wc',
+        title: 'Nettoyer la bouche VMC des WC',
+        description: 'Retirer la poussière accumulée pour maintenir une bonne extraction.',
+        category: 'entretien',
+        interval_days: 90,
+        initial_offset_days: 42,
+        estimated_minutes: 8,
+        priority: 'low',
+      },
+
+      // GÉNÉRAL / MAISON
+      {
+        room_id: 'general',
+        title: 'Arroser les plantes d’intérieur',
+        description: 'Vérifier la terre au doigt, vaporiser le feuillage si l’air est sec.',
+        category: 'plantes',
+        interval_days: 5,
+        initial_offset_days: 1,
+        estimated_minutes: 8,
+        priority: 'normal',
+      },
+      {
+        room_id: 'general',
+        title: 'Désinfecter poignées de portes & interrupteurs',
+        description: 'Tour rapide de tout l’appartement au chiffon microfibre + spray doux.',
+        category: 'menage',
+        interval_days: 14,
+        initial_offset_days: 8,
+        estimated_minutes: 10,
+        priority: 'low',
+      },
+      {
+        room_id: 'general',
+        title: 'Nettoyer filtres climatisation & grilles d’aération',
+        description: 'Aspirer et rincer les filtres de clim/ventilation et nettoyer les entrées d’air des fenêtres.',
+        category: 'entretien',
+        interval_days: 60,
+        initial_offset_days: 28,
+        estimated_minutes: 20,
+        priority: 'normal',
+      },
+      {
+        room_id: 'general',
+        title: 'Tri des placards, médicaments & produits périmés',
+        description: 'Vérifier les dates de péremption (pharmacie, épices, conserves) et recycler.',
+        category: 'entretien',
+        interval_days: 90,
+        initial_offset_days: 60,
+        estimated_minutes: 25,
+        priority: 'low',
+      },
+    ];
+
+    const insertTask = db.prepare(`
+      INSERT INTO tasks (
+        room_id, title, description, category, interval_days,
+        last_done_at, next_due_at, estimated_minutes, priority,
+        email_reminder_enabled, active, created_at, updated_at
+      ) VALUES (
+        @room_id, @title, @description, @category, @interval_days,
+        @last_done_at, @next_due_at, @estimated_minutes, @priority,
+        1, 1, @created_at, @updated_at
+      )
+    `);
+
+    const tx = db.transaction(() => {
+      for (const t of seedTasks) {
+        const nextDue = addDays(today, t.initial_offset_days);
+        const lastDoneDate = addDays(nextDue, -t.interval_days);
+        insertTask.run({
+          room_id: t.room_id,
+          title: t.title,
+          description: t.description,
+          category: t.category,
+          interval_days: t.interval_days,
+          last_done_at: `${lastDoneDate}T10:00:00.000Z`,
+          next_due_at: nextDue,
+          estimated_minutes: t.estimated_minutes,
+          priority: t.priority,
+          created_at: nowIso,
+          updated_at: nowIso,
+        });
+      }
+    });
+    tx();
+  }
+
+  // 4. Seed default shopping lists
+  const listCount = (db.prepare('SELECT COUNT(*) as c FROM shopping_lists').get() as { c: number }).c;
+  if (listCount === 0) {
+    const insertList = db.prepare(
+      'INSERT INTO shopping_lists (name, icon, sort_order, created_at) VALUES (?, ?, ?, ?)'
+    );
+    const superId = insertList.run('Supermarché', 'shopping-cart', 1, nowIso).lastInsertRowid;
+    insertList.run('Maison & Bricolage', 'wrench', 2, nowIso);
+    insertList.run('Pharmacie', 'pill', 3, nowIso);
+
+    // Add a few realistic starter examples so the shopping list looks alive right away
+    const insertItem = db.prepare(`
+      INSERT INTO shopping_items (list_id, name, quantity, category, note, checked, created_at)
+      VALUES (?, ?, ?, ?, ?, 0, ?)
+    `);
+    insertItem.run(superId, 'Lait demi-écrémé', '1 pack (6L)', 'Frais & Crèmerie', '', nowIso);
+    insertItem.run(superId, 'Œufs plein air', 'x12', 'Frais & Crèmerie', '', nowIso);
+    insertItem.run(superId, 'Bananes', '1 bouquet', 'Fruits & Légumes', '', nowIso);
+    insertItem.run(superId, 'Pastilles lave-vaisselle', '1 boîte', 'Entretien & Ménage', 'Tout-en-1', nowIso);
+  }
+
+  // 5. Seed household essentials & cleaning stocks ("tout ce dont on doit avoir")
+  const stockCount = (db.prepare('SELECT COUNT(*) as c FROM stock_items').get() as { c: number }).c;
+  if (stockCount === 0) {
+    const stocks: Array<{
+      name: string;
+      category: string;
+      room_id: string;
+      status: 'ok' | 'low' | 'out';
+      qty: string;
+      notes: string;
+    }> = [
+      // Produits d'entretien & ménage
+      { name: 'Liquide vaisselle', category: 'Entretien & Ménage', room_id: 'cuisine', status: 'ok', qty: '1 flacon', notes: '' },
+      { name: 'Pastilles lave-vaisselle', category: 'Entretien & Ménage', room_id: 'cuisine', status: 'low', qty: '1 boîte', notes: 'Tout-en-1' },
+      { name: 'Sel régénérant lave-vaisselle', category: 'Entretien & Ménage', room_id: 'cuisine', status: 'ok', qty: '1 boîte', notes: '' },
+      { name: 'Liquide de rinçage', category: 'Entretien & Ménage', room_id: 'cuisine', status: 'ok', qty: '1 flacon', notes: '' },
+      { name: 'Éponges & lavettes', category: 'Entretien & Ménage', room_id: 'cuisine', status: 'ok', qty: '1 lot', notes: '' },
+      { name: 'Sacs poubelle (30L / 50L)', category: 'Entretien & Ménage', room_id: 'cuisine', status: 'low', qty: '1 rouleau', notes: 'Lien coulissant' },
+      { name: 'Essuie-tout', category: 'Entretien & Ménage', room_id: 'cuisine', status: 'ok', qty: '1 pack', notes: '' },
+      { name: 'Vinaigre blanc ménager 14°', category: 'Entretien & Ménage', room_id: 'general', status: 'ok', qty: '1 bouteille', notes: 'Anticalcaire & lave-linge' },
+      { name: 'Bicarbonate de soude', category: 'Entretien & Ménage', room_id: 'general', status: 'ok', qty: '1 boîte', notes: '' },
+      { name: 'Lessive linge', category: 'Entretien & Ménage', room_id: 'salle_de_bain', status: 'ok', qty: '1 bidon', notes: '' },
+      { name: 'Spray salle de bain / anticalcaire', category: 'Entretien & Ménage', room_id: 'salle_de_bain', status: 'ok', qty: '1 spray', notes: 'Paroi de douche' },
+      { name: 'Produit nettoyant sol', category: 'Entretien & Ménage', room_id: 'general', status: 'ok', qty: '1 flacon', notes: '' },
+      { name: 'Produit vitres', category: 'Entretien & Ménage', room_id: 'salon', status: 'ok', qty: '1 spray', notes: '' },
+      { name: 'Gel WC & blocs', category: 'Entretien & Ménage', room_id: 'wc', status: 'ok', qty: '1 flacon', notes: '' },
+      { name: 'Papier toilette', category: 'Hygiène & Beauté', room_id: 'wc', status: 'ok', qty: '1 pack', notes: '' },
+      // Hygiène
+      { name: 'Savon liquide mains', category: 'Hygiène & Beauté', room_id: 'salle_de_bain', status: 'ok', qty: '1 recharge', notes: '' },
+      { name: 'Gel douche / Shampoing', category: 'Hygiène & Beauté', room_id: 'salle_de_bain', status: 'ok', qty: '1 flacon', notes: '' },
+      { name: 'Dentifrice', category: 'Hygiène & Beauté', room_id: 'salle_de_bain', status: 'ok', qty: '1 tube', notes: '' },
+      { name: 'Mouchoirs', category: 'Hygiène & Beauté', room_id: 'general', status: 'ok', qty: '1 boîte', notes: '' },
+      // Basiques cuisine & maison
+      { name: 'Café / Thé', category: 'Épicerie sucrée', room_id: 'cuisine', status: 'ok', qty: '1 paquet', notes: '' },
+      { name: 'Huile d’olive', category: 'Épicerie salée', room_id: 'cuisine', status: 'ok', qty: '1 bouteille', notes: '' },
+      { name: 'Pâtes & Riz', category: 'Épicerie salée', room_id: 'cuisine', status: 'ok', qty: '2 paquets', notes: '' },
+      { name: 'Sel & Poivre', category: 'Épicerie salée', room_id: 'cuisine', status: 'ok', qty: '1', notes: '' },
+      { name: 'Papier cuisson / Aluminium / Film', category: 'Maison & Divers', room_id: 'cuisine', status: 'ok', qty: '1 rouleau', notes: '' },
+      { name: 'Engrais plantes & terreau', category: 'Maison & Divers', room_id: 'balcon', status: 'ok', qty: '1 flacon', notes: 'Saison printemps/été' },
+    ];
+
+    const insertStock = db.prepare(`
+      INSERT INTO stock_items (name, category, room_id, status, default_quantity, notes, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const s of stocks) {
+      insertStock.run(s.name, s.category, s.room_id, s.status, s.qty, s.notes, nowIso);
+    }
+  }
+}
+
+export function getSetting(key: string, fallback = ''): string {
+  const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  return row ? row.value : fallback;
+}
+
+export function setSetting(key: string, value: string): void {
+  db.prepare(
+    'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(key, value);
+}
+
+export function getAllSettings(): Record<string, string> {
+  const rows = db.prepare('SELECT key, value FROM app_settings').all() as Array<{
+    key: string;
+    value: string;
+  }>;
+  const result: Record<string, string> = {};
+  for (const r of rows) {
+    result[r.key] = r.value;
+  }
+  return result;
+}

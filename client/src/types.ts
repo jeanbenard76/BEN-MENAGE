@@ -1,0 +1,468 @@
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  role: 'admin' | 'member';
+  avatar_color: string;
+  receive_emails: number;
+  created_at?: string;
+}
+
+export interface RoomStats {
+  total: number;
+  overdueCount: number;
+  dueSoonCount: number;
+  okCount: number;
+  status: 'ok' | 'due_soon' | 'overdue';
+  score: number;
+  nextTaskTitle: string | null;
+  worstDaysDelta: number | null;
+}
+
+export interface Room {
+  id: string;
+  name: string;
+  icon: string;
+  sort_order: number;
+  polygon: string | null;
+  label_x: number | null;
+  label_y: number | null;
+  show_on_plan: boolean;
+  stats: RoomStats;
+}
+
+export type TaskCategory = 'menage' | 'entretien' | 'plantes' | 'linge' | 'poubelles';
+export type TaskPriority = 'low' | 'normal' | 'high';
+export type TaskStatus = 'overdue' | 'due_soon' | 'ok';
+
+export interface Task {
+  id: number;
+  room_id: string;
+  room_name: string;
+  room_icon: string;
+  title: string;
+  description: string;
+  category: TaskCategory;
+  interval_days: number;
+  last_done_at: string | null;
+  last_done_by: number | null;
+  last_done_by_name: string | null;
+  next_due_at: string;
+  assigned_to: number | null;
+  assigned_name: string | null;
+  assigned_color: string | null;
+  estimated_minutes: number;
+  priority: TaskPriority;
+  email_reminder_enabled: boolean;
+  reminder_grace_days: number | null;
+  last_reminded_at: string | null;
+  active: boolean;
+  days_until_due: number;
+  status: TaskStatus;
+  suggested_next_user_id: number | null;
+  suggested_next_user_name: string | null;
+  suggested_next_user_color: string | null;
+  suggested_reason: 'assigne' | 'alternance' | 'equilibre' | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskLog {
+  id: number;
+  task_id: number;
+  task_title?: string;
+  room_id?: string;
+  room_name?: string;
+  estimated_minutes?: number;
+  user_id: number | null;
+  user_name: string;
+  avatar_color: string | null;
+  completed_at: string;
+  note: string;
+}
+
+export interface MemberFairnessStat {
+  id: number;
+  name: string;
+  avatar_color: string;
+  count: number;
+  minutes: number;
+  shareCountPct: number;
+  shareMinutesPct: number;
+}
+
+export interface FairnessSummary {
+  memberStats: MemberFairnessStat[];
+  totalCount: number;
+  totalMinutes: number;
+  isBalanced: boolean;
+  recommendedUser: {
+    id: number;
+    name: string;
+    avatar_color: string;
+  } | null;
+  diffMinutes: number;
+  diffCount: number;
+  message: string;
+}
+
+export interface TaskTurnRow {
+  task_id: number;
+  title: string;
+  room_id: string;
+  room_name: string;
+  room_icon: string;
+  estimated_minutes: number;
+  next_due_at: string;
+  days_until_due: number;
+  last_done_at: string | null;
+  last_done_by: number | null;
+  last_done_by_name: string | null;
+  assigned_to: number | null;
+  assigned_name: string | null;
+  total_completions: number;
+  counts_by_user: Record<number, number>;
+  suggested_next_user_id: number | null;
+  suggested_next_user_name: string | null;
+  suggested_next_user_color: string | null;
+  suggested_reason: 'assigne' | 'alternance' | 'equilibre' | null;
+}
+
+export interface HistoryResponse {
+  period: string;
+  fairness: FairnessSummary;
+  logs: TaskLog[];
+  taskTurns: TaskTurnRow[];
+}
+
+export interface Summary {
+  today: string;
+  globalScore: number;
+  totalTasks: number;
+  overdueCount: number;
+  dueTodayCount: number;
+  dueSoonCount: number;
+  okCount: number;
+  overdueMinutes: number;
+  uncheckedShopping: number;
+  lowStockCount: number;
+  upcomingDeadlinesCount?: number;
+  upcomingDeadlines?: Array<{
+    id: number;
+    title: string;
+    category: string;
+    due_date: string;
+    remind_days_before: number;
+    provider: string;
+    days_until_due: number;
+  }>;
+  recentLogs: TaskLog[];
+  weekByUser: Array<{
+    id: number;
+    name: string;
+    avatar_color: string;
+    completed_week: number;
+    minutes_week: number;
+  }>;
+  monthByUser: Array<{
+    id: number;
+    name: string;
+    avatar_color: string;
+    completed_month: number;
+    minutes_month: number;
+  }>;
+  fairness: FairnessSummary;
+}
+
+export interface ShoppingList {
+  id: number;
+  name: string;
+  icon: string;
+  sort_order: number;
+  unchecked_count: number;
+  total_count: number;
+}
+
+export interface ShoppingItem {
+  id: number;
+  list_id: number;
+  name: string;
+  quantity: string;
+  category: string;
+  note: string;
+  checked: boolean;
+  checked_at: string | null;
+  stock_item_id: number | null;
+  added_by: number | null;
+  added_by_name: string | null;
+  added_by_color: string | null;
+  created_at: string;
+}
+
+export interface StockItem {
+  id: number;
+  name: string;
+  category: string;
+  room_id: string | null;
+  room_name: string | null;
+  status: 'ok' | 'low' | 'out';
+  default_quantity: string;
+  notes: string;
+  in_shopping_list: boolean;
+  updated_at: string;
+}
+
+export interface AppSettings {
+  household_name: string;
+  app_url: string;
+  email_enabled: string;
+  email_check_time: string;
+  default_grace_days: string;
+  reminder_cooldown_days: string;
+  email_include_low_stock: string;
+  email_mode: 'shared_digest' | 'per_user';
+  smtp_host: string;
+  smtp_port: string;
+  smtp_secure: string;
+  smtp_user: string;
+  smtp_pass: string;
+  smtp_pass_configured: boolean;
+  smtp_from: string;
+  last_scheduler_run_date: string;
+}
+
+export interface ReminderCandidate {
+  id: number;
+  title: string;
+  description: string;
+  room_id: string;
+  room_name: string;
+  next_due_at: string;
+  interval_days: number;
+  estimated_minutes: number;
+  assigned_name: string | null;
+  days_overdue: number;
+  grace_days: number;
+  in_cooldown: boolean;
+}
+
+export interface EmailLog {
+  id: number;
+  sent_at: string;
+  recipients: string;
+  subject: string;
+  task_count: number;
+  status: 'sent' | 'failed' | 'skipped';
+  error: string | null;
+}
+
+export interface RecipeIngredient {
+  id?: number;
+  recipe_id?: number;
+  name: string;
+  amount: number | null;
+  unit: string;
+  category: string;
+  optional: boolean;
+  sort_order?: number;
+}
+
+export interface Recipe {
+  id: number;
+  title: string;
+  description: string;
+  category: string;
+  emoji: string;
+  base_servings: number;
+  prep_minutes: number;
+  cook_minutes: number;
+  steps: string;
+  is_favorite: boolean;
+  in_menu: boolean;
+  menu_servings: number;
+  is_thermomix: boolean;
+  source: 'manual' | 'url' | 'cookidoo';
+  source_url: string;
+  external_id: string | null;
+  image_url: string;
+  share_token: string | null;
+  utensils: string;
+  created_by: number | null;
+  created_at: string;
+  updated_at: string;
+  ingredients: RecipeIngredient[];
+}
+
+export interface ImportedRecipePreview {
+  title: string;
+  description: string;
+  category: string;
+  emoji: string;
+  base_servings: number;
+  prep_minutes: number;
+  cook_minutes: number;
+  steps: string;
+  ingredients: Array<Omit<RecipeIngredient, 'id' | 'recipe_id' | 'sort_order'>>;
+  is_thermomix: boolean;
+  source: 'url' | 'cookidoo' | 'manual';
+  source_url: string;
+  external_id?: string | null;
+  image_url: string;
+  utensils: string;
+  warning?: string;
+}
+
+export interface CookidooStatus {
+  configured: boolean;
+  connected: boolean;
+  email: string;
+  hasPassword: boolean;
+  country: string;
+  language: string;
+  domain: string;
+  profile: {
+    username: string;
+    devices: string[];
+    connectedAt: string;
+    domain: string;
+  } | null;
+}
+
+export interface CookidooSearchHit {
+  id: string;
+  name: string;
+  thumbnail: string | null;
+  image: string | null;
+  url: string;
+  alreadyImported: boolean;
+}
+
+export interface CookidooCalendarDay {
+  id: string;
+  title: string;
+  recipes: Array<{
+    id: string;
+    name: string;
+    totalTime: number;
+    thumbnail: string | null;
+    image: string | null;
+    url: string;
+    alreadyImported: boolean;
+  }>;
+}
+
+export interface CookidooCollectionsResponse {
+  customCollections: Array<{
+    id: string;
+    name: string;
+    chapters: Array<{
+      name: string;
+      recipes: Array<{ id: string; name: string; totalTime: number }>;
+    }>;
+  }>;
+  managedCollections: Array<{
+    id: string;
+    name: string;
+    chapters: Array<{
+      name: string;
+      recipes: Array<{ id: string; name: string; totalTime: number }>;
+    }>;
+  }>;
+  customRecipes: Array<{
+    id: string;
+    name: string;
+    servingSize: number;
+    totalTime: number;
+    thumbnail: string | null;
+    alreadyImported: boolean;
+  }>;
+}
+
+export type DeadlineCategory =
+  | 'garantie'
+  | 'logement'
+  | 'assurance'
+  | 'admin'
+  | 'vehicule'
+  | 'sante'
+  | 'abonnement';
+
+export interface HomeDeadline {
+  id: number;
+  title: string;
+  category: DeadlineCategory;
+  due_date: string;
+  recurrence_months: number;
+  remind_days_before: number;
+  email_reminder_enabled: boolean;
+  last_reminded_at: string | null;
+  provider: string;
+  reference: string;
+  amount: string;
+  notes: string;
+  completed: boolean;
+  days_until_due: number;
+  status: 'overdue' | 'upcoming' | 'ok' | 'done';
+  created_at: string;
+  updated_at: string;
+}
+
+export type HomeNoteCategory = 'acces' | 'contacts' | 'equipements' | 'dimensions' | 'infos';
+
+export interface HomeNote {
+  id: number;
+  title: string;
+  category: HomeNoteCategory;
+  value: string;
+  details: string;
+  pinned: boolean;
+  updated_at: string;
+}
+
+export interface ChecklistItem {
+  id: number;
+  checklist_id: number;
+  label: string;
+  section: string;
+  checked: boolean;
+  sort_order: number;
+}
+
+export interface Checklist {
+  id: number;
+  title: string;
+  emoji: string;
+  description: string;
+  sort_order: number;
+  items: ChecklistItem[];
+  checked_count: number;
+  total_count: number;
+}
+
+export interface HomeBookData {
+  deadlines: HomeDeadline[];
+  notes: HomeNote[];
+  checklists: Checklist[];
+}
+
+export interface DeadlineReminderCandidate {
+  id: number;
+  title: string;
+  category: string;
+  due_date: string;
+  provider: string;
+  days_until_due: number;
+  remind_days_before: number;
+  in_cooldown: boolean;
+}
+
+export type NavTab =
+  | 'dashboard'
+  | 'plan'
+  | 'tasks'
+  | 'history'
+  | 'recipes'
+  | 'shopping'
+  | 'stocks'
+  | 'homebook'
+  | 'settings';

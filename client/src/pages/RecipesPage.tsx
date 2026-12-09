@@ -1,0 +1,926 @@
+import { useMemo, useState } from 'react';
+import {
+  Calendar,
+  Check,
+  ChefHat,
+  Clock,
+  Copy,
+  ExternalLink,
+  Heart,
+  Link2,
+  Minus,
+  Pencil,
+  Plus,
+  Search,
+  ShoppingCart,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { api } from '../api/client';
+import type { Recipe, RecipeIngredient, ShoppingList, StockItem } from '../types';
+import { CATEGORY_EMOJI } from '../utils/categories';
+import {
+  formatScaledQuantity,
+  RECIPE_CATEGORIES,
+  scaleAmount,
+} from '../utils/recipes';
+import { RecipeModal } from '../components/RecipeModal';
+import { RecipeShoppingModal } from '../components/RecipeShoppingModal';
+import { ThermomixStepText } from '../components/ThermomixStepText';
+import { ThermomixHubModal } from '../components/ThermomixHubModal';
+
+interface RecipesPageProps {
+  recipes: Recipe[];
+  defaultServings: number;
+  shoppingLists: ShoppingList[];
+  stocks: StockItem[];
+  onRefresh: () => Promise<void>;
+  onDefaultServingsChange: (servings: number) => Promise<void>;
+  onGoToShopping: () => void;
+  onGoToSettings: () => void;
+  onToast: (msg: string) => void;
+}
+
+export function RecipesPage({
+  recipes,
+  defaultServings,
+  shoppingLists,
+  stocks,
+  onRefresh,
+  onDefaultServingsChange,
+  onGoToShopping,
+  onGoToSettings,
+  onToast,
+}: RecipesPageProps) {
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+
+  // Detail viewer modal state
+  const [viewingRecipe, setViewingRecipe] = useState<Recipe | null>(null);
+  const [viewServings, setViewServings] = useState<number>(defaultServings);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [planDay, setPlanDay] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [planningCookidoo, setPlanningCookidoo] = useState(false);
+
+  // Create / Edit modal state
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
+
+  // Thermomix / Cookidoo Hub modal
+  const [thermomixHubOpen, setThermomixHubOpen] = useState(false);
+
+  // Shopping generator modal state
+  const [shoppingEntries, setShoppingEntries] = useState<Array<{
+    recipe: Recipe;
+    servings: number;
+  }> | null>(null);
+  const [shoppingFromMenu, setShoppingFromMenu] = useState(false);
+
+  const menuRecipes = useMemo(() => recipes.filter((r) => r.in_menu), [recipes]);
+
+  const filteredRecipes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return recipes.filter((r) => {
+      if (categoryFilter === 'favorites' && !r.is_favorite) return false;
+      if (categoryFilter === 'thermomix' && !r.is_thermomix) return false;
+      if (
+        categoryFilter !== 'all' &&
+        categoryFilter !== 'favorites' &&
+        categoryFilter !== 'thermomix' &&
+        r.category !== categoryFilter
+      )
+        return false;
+      if (q) {
+        const ingText = r.ingredients.map((i) => i.name).join(' ');
+        const hay = `${r.title} ${r.description} ${r.category} ${r.utensils} ${ingText}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [recipes, search, categoryFilter]);
+
+  function openDetail(recipe: Recipe) {
+    setViewingRecipe(recipe);
+    setViewServings(recipe.in_menu ? recipe.menu_servings : defaultServings);
+    setShareUrl(
+      recipe.share_token ? `${window.location.origin}/r/${recipe.share_token}` : null
+    );
+  }
+
+  async function handleGenerateShareLink(recipe: Recipe) {
+    setSharingBusy(true);
+    try {
+      const res = await api.shareRecipe(recipe.id);
+      setShareUrl(res.share_url);
+      navigator.clipboard?.writeText(res.share_url);
+      onToast('Lien JSON-LD Cookidoo copié ! Colle-le dans Cookidoo > Mes créations > Importer.');
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur génération lien');
+    } finally {
+      setSharingBusy(false);
+    }
+  }
+
+  async function handleRevokeShareLink(recipe: Recipe) {
+    setSharingBusy(true);
+    try {
+      await api.unshareRecipe(recipe.id);
+      setShareUrl(null);
+      onToast('Lien de partage désactivé.');
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur');
+    } finally {
+      setSharingBusy(false);
+    }
+  }
+
+  async function handlePlanOnCookidoo(recipe: Recipe) {
+    if (!recipe.external_id) return;
+    setPlanningCookidoo(true);
+    try {
+      await api.planCookidooRecipe(recipe.external_id, planDay);
+      onToast(`« ${recipe.title} » ajoutée à « Ma semaine » Cookidoo (${planDay}) !`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Impossible de planifier dans Cookidoo');
+    } finally {
+      setPlanningCookidoo(false);
+    }
+  }
+
+  async function handleToggleFavorite(recipe: Recipe) {
+    try {
+      await api.updateRecipe(recipe.id, { is_favorite: !recipe.is_favorite });
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur');
+    }
+  }
+
+  async function handleToggleMenu(recipe: Recipe) {
+    try {
+      const nextInMenu = !recipe.in_menu;
+      await api.updateRecipe(recipe.id, {
+        in_menu: nextInMenu,
+        menu_servings: nextInMenu ? defaultServings : recipe.menu_servings,
+      });
+      await onRefresh();
+      onToast(
+        nextInMenu
+          ? `« ${recipe.title} » ajoutée au menu (${defaultServings} pers.)`
+          : `« ${recipe.title} » retirée du menu`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur');
+    }
+  }
+
+  async function handleUpdateMenuServings(recipe: Recipe, delta: number) {
+    const next = Math.min(20, Math.max(1, recipe.menu_servings + delta));
+    try {
+      await api.updateRecipe(recipe.id, { menu_servings: next });
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur');
+    }
+  }
+
+  async function handleClearMenu() {
+    try {
+      await api.clearRecipeMenu();
+      await onRefresh();
+      onToast('Sélection de menu vidée.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur');
+    }
+  }
+
+  async function handleSaveRecipe(
+    payload: {
+      title: string;
+      description: string;
+      category: string;
+      emoji: string;
+      base_servings: number;
+      prep_minutes: number;
+      cook_minutes: number;
+      steps: string;
+      is_thermomix: boolean;
+      utensils: string;
+      source_url: string;
+      ingredients: Array<Omit<RecipeIngredient, 'id' | 'recipe_id' | 'sort_order'>>;
+    },
+    existingId?: number
+  ) {
+    if (existingId) {
+      await api.updateRecipe(existingId, payload);
+      onToast('Recette mise à jour !');
+    } else {
+      await api.createRecipe(payload);
+      onToast('Nouvelle recette ajoutée !');
+    }
+    await onRefresh();
+  }
+
+  async function handleDeleteRecipe(id: number) {
+    await api.deleteRecipe(id);
+    if (viewingRecipe?.id === id) setViewingRecipe(null);
+    onToast('Recette supprimée.');
+    await onRefresh();
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Header + Global person count selector */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+            Recettes &amp; Menus
+          </h1>
+          <p className="text-sm text-[#5D6660] mt-0.5">
+            Choisis tes repas, ajuste le nombre de personnes et génère automatiquement la liste de
+            courses.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Global default servings stepper */}
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-[#EAE4DC] shadow-[0_1px_2px_rgba(31,36,33,0.03)]">
+            <Users className="w-4 h-4 text-[#3D7A5E]" />
+            <span className="text-xs font-medium text-[#5D6660]">Nous sommes</span>
+            <div className="inline-flex items-center gap-1 bg-[#FAF8F5] border border-[#E5DFD6] rounded-lg px-1 py-0.5">
+              <button
+                type="button"
+                onClick={() => onDefaultServingsChange(Math.max(1, defaultServings - 1))}
+                className="p-1 text-[#4C554F] hover:text-[#1F2421] cursor-pointer"
+                title="Moins de personnes"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-sm font-bold text-[#1F2421] min-w-[22px] text-center">
+                {defaultServings}
+              </span>
+              <button
+                type="button"
+                onClick={() => onDefaultServingsChange(Math.min(20, defaultServings + 1))}
+                className="p-1 text-[#4C554F] hover:text-[#1F2421] cursor-pointer"
+                title="Plus de personnes"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <span className="text-xs text-[#6B746E] hidden sm:inline">
+              pers.
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setThermomixHubOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E6F4EC] hover:bg-[#D4ECDF] text-[#1E593D] border border-[#BFE0CD] text-sm font-semibold transition cursor-pointer"
+          >
+            <span>🍲</span>
+            Thermomix / Cookidoo
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditingRecipe(null);
+              setEditorOpen(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Ajouter une recette
+          </button>
+        </div>
+      </div>
+
+      {/* Active Weekly Menu selection banner */}
+      {menuRecipes.length > 0 && (
+        <div className="bg-[#EEF5F1] border border-[#C6DFD1] rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#3D7A5E] text-white flex items-center justify-center">
+                <ChefHat className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-serif-display text-base font-bold text-[#1F2421]">
+                  Mon menu sélectionné ({menuRecipes.length} recette
+                  {menuRecipes.length > 1 ? 's' : ''})
+                </h2>
+                <p className="text-xs text-[#3C5B4B]">
+                  Les quantités de tous les plats seront additionnées et triées par rayon
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleClearMenu}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold text-[#4C554F] hover:bg-white/70 transition cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Vider
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShoppingFromMenu(true);
+                  setShoppingEntries(
+                    menuRecipes.map((r) => ({ recipe: r, servings: r.menu_servings }))
+                  );
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F2421] hover:bg-[#3D7A5E] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer"
+              >
+                <ShoppingCart className="w-4 h-4" />
+                Générer la liste de courses
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {menuRecipes.map((r) => (
+              <div
+                key={r.id}
+                className="inline-flex items-center gap-2 bg-white border border-[#D4E6DC] rounded-xl px-3 py-1.5 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => openDetail(r)}
+                  className="font-semibold text-[#1F2421] hover:text-[#3D7A5E] cursor-pointer"
+                >
+                  {r.emoji} {r.title}
+                </button>
+                <span className="inline-flex items-center gap-1 bg-[#FAF8F5] border border-[#EAE4DC] rounded-lg px-1.5 py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateMenuServings(r, -1)}
+                    className="text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <span className="font-bold text-[#1F2421] min-w-[36px] text-center">
+                    {r.menu_servings} p.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateMenuServings(r, 1)}
+                    className="text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleToggleMenu(r)}
+                  className="text-[#8A938D] hover:text-[#B93838] cursor-pointer"
+                  title="Retirer du menu"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Search + Category filter pills */}
+      <div className="space-y-3">
+        <div className="relative max-w-md">
+          <Search className="w-4 h-4 text-[#8A938D] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Rechercher par plat ou ingrédient (ex. saumon, avocat, pâtes)..."
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#EAE4DC] text-sm focus:outline-none focus:border-[#3D7A5E]"
+          />
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {[
+            { id: 'all', label: `Toutes (${recipes.length})` },
+            {
+              id: 'thermomix',
+              label: `🍲 Thermomix (${recipes.filter((r) => r.is_thermomix).length})`,
+            },
+            {
+              id: 'favorites',
+              label: `♥ Favoris (${recipes.filter((r) => r.is_favorite).length})`,
+            },
+            ...RECIPE_CATEGORIES.map((c) => ({ id: c, label: c })),
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setCategoryFilter(tab.id)}
+              className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                categoryFilter === tab.id
+                  ? 'bg-[#1F2421] text-white border-[#1F2421]'
+                  : 'bg-white text-[#4C554F] border-[#EAE4DC] hover:border-[#3D7A5E]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Recipes Grid */}
+      {filteredRecipes.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-[#EAE4DC] py-14 text-center">
+          <ChefHat className="w-10 h-10 text-[#9DA6A0] mx-auto mb-2" />
+          <p className="font-semibold text-[#1F2421]">Aucune recette trouvée</p>
+          <p className="text-xs text-[#6B746E] mt-1">
+            Essaie un autre mot-clé ou ajoute ta propre recette !
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filteredRecipes.map((recipe) => {
+            const totalMin = recipe.prep_minutes + recipe.cook_minutes;
+            const displayServings = recipe.in_menu ? recipe.menu_servings : defaultServings;
+            return (
+              <div
+                key={recipe.id}
+                className={`bg-white rounded-2xl border transition flex flex-col justify-between overflow-hidden ${
+                  recipe.in_menu
+                    ? 'border-[#3D7A5E] ring-1 ring-[#3D7A5E]/20 shadow-sm'
+                    : 'border-[#EAE4DC] hover:border-[#CFC7BB]'
+                }`}
+              >
+                <div className="p-4 sm:p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openDetail(recipe)}
+                      className="flex items-start gap-3 text-left min-w-0 flex-1 cursor-pointer group"
+                    >
+                      {recipe.image_url ? (
+                        <img
+                          src={recipe.image_url}
+                          alt={recipe.title}
+                          className="w-12 h-12 rounded-xl object-cover shrink-0 border border-[#EAE4DC]"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] flex items-center justify-center text-2xl shrink-0">
+                          {recipe.emoji}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-[15px] text-[#1F2421] group-hover:text-[#3D7A5E] transition leading-snug">
+                          {recipe.title}
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-[#6B746E]">
+                          {recipe.is_thermomix && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#E6F4EC] text-[#1E593D] font-bold">
+                              Thermomix
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-md bg-[#F6F3EE] font-medium text-[#4C554F]">
+                            {recipe.category}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            {totalMin} min
+                          </span>
+                          <span>· {recipe.ingredients.length} ingr.</span>
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFavorite(recipe)}
+                      title={recipe.is_favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+                      className={`p-1.5 rounded-lg transition cursor-pointer ${
+                        recipe.is_favorite
+                          ? 'text-[#C84B4B] bg-[#FDECEC]'
+                          : 'text-[#A8B0AA] hover:text-[#C84B4B] hover:bg-[#FAF8F5]'
+                      }`}
+                    >
+                      <Heart
+                        className="w-4 h-4"
+                        fill={recipe.is_favorite ? 'currentColor' : 'none'}
+                      />
+                    </button>
+                  </div>
+
+                  {recipe.description && (
+                    <p className="text-xs text-[#646D67] leading-relaxed line-clamp-2">
+                      {recipe.description}
+                    </p>
+                  )}
+
+                  {/* Quick preview of first 4 scaled ingredients */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {recipe.ingredients.slice(0, 4).map((ing, idx) => {
+                      const scaled = scaleAmount(
+                        ing.amount,
+                        recipe.base_servings,
+                        displayServings,
+                        ing.unit
+                      );
+                      const qty = formatScaledQuantity(scaled, ing.unit);
+                      return (
+                        <span
+                          key={idx}
+                          className="text-[11px] px-2 py-0.5 rounded-lg bg-[#FAF8F5] border border-[#EFEAE2] text-[#4C554F]"
+                        >
+                          {ing.name}
+                          {qty ? ` (${qty})` : ''}
+                        </span>
+                      );
+                    })}
+                    {recipe.ingredients.length > 4 && (
+                      <span className="text-[11px] px-2 py-0.5 text-[#7A837D]">
+                        +{recipe.ingredients.length - 4} autres
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Card actions */}
+                <div className="px-4 py-3 bg-[#FAF8F5]/80 border-t border-[#F1ECE5] flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleMenu(recipe)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                      recipe.in_menu
+                        ? 'bg-[#3D7A5E] text-white'
+                        : 'bg-white border border-[#DDD6CC] text-[#1F2421] hover:border-[#3D7A5E]'
+                    }`}
+                  >
+                    {recipe.in_menu ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        Au menu ({recipe.menu_servings} p.)
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5" />
+                        Au menu
+                      </>
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShoppingFromMenu(false);
+                        setShoppingEntries([{ recipe, servings: displayServings }]);
+                      }}
+                      title="Ajouter les ingrédients aux courses"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[#EEF5F1] text-[#2E5F48] hover:bg-[#3D7A5E] hover:text-white transition cursor-pointer"
+                    >
+                      <ShoppingCart className="w-3.5 h-3.5" />
+                      Courses
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDetail(recipe)}
+                      className="px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#5D6660] hover:text-[#1F2421] hover:bg-[#EAE4DC]/60 transition cursor-pointer"
+                    >
+                      Voir
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Full Recipe Detail Modal */}
+      {viewingRecipe && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-12 h-12 rounded-2xl bg-[#FAF8F5] border border-[#EAE4DC] flex items-center justify-center text-2xl shrink-0">
+                  {viewingRecipe.emoji}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-serif-display text-xl font-bold text-[#1F2421] leading-snug">
+                    {viewingRecipe.title}
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B746E] mt-0.5">
+                    <span>{viewingRecipe.category}</span>
+                    <span>•</span>
+                    <span>Prépa {viewingRecipe.prep_minutes} min</span>
+                    <span>•</span>
+                    <span>Cuisson {viewingRecipe.cook_minutes} min</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = viewingRecipe;
+                    setViewingRecipe(null);
+                    setEditingRecipe(target);
+                    setEditorOpen(true);
+                  }}
+                  className="p-2 rounded-xl text-[#5D6660] hover:bg-[#F5F2EC] cursor-pointer"
+                  title="Modifier la recette"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingRecipe(null)}
+                  className="p-2 rounded-xl text-[#5D6660] hover:bg-[#F5F2EC] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 overflow-y-auto space-y-5 flex-1">
+              {(viewingRecipe.is_thermomix || viewingRecipe.utensils || viewingRecipe.source_url) && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {viewingRecipe.is_thermomix && (
+                    <span className="px-2.5 py-1 rounded-full bg-[#E6F4EC] border border-[#BFE0CD] text-[#1E593D] font-bold">
+                      🍲 Compatible Thermomix
+                    </span>
+                  )}
+                  {viewingRecipe.utensils && (
+                    <span className="px-2.5 py-1 rounded-full bg-[#FAF8F5] border border-[#EAE4DC] text-[#4C554F]">
+                      Accessoires : {viewingRecipe.utensils}
+                    </span>
+                  )}
+                  {viewingRecipe.source_url && (
+                    <a
+                      href={viewingRecipe.source_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FAF8F5] border border-[#EAE4DC] text-[#3D7A5E] font-semibold hover:border-[#3D7A5E]"
+                    >
+                      Source originale
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {viewingRecipe.description && (
+                <p className="text-sm text-[#4C554F] leading-relaxed">
+                  {viewingRecipe.description}
+                </p>
+              )}
+
+              {/* Live servings stepper */}
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#EAE4DC]">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#1F2421]">
+                  <Users className="w-4 h-4 text-[#3D7A5E]" />
+                  Adapter les quantités pour :
+                </div>
+                <div className="inline-flex items-center gap-2 bg-white border border-[#DDD6CC] rounded-xl px-2 py-1">
+                  <button
+                    type="button"
+                    onClick={() => setViewServings((s) => Math.max(1, s - 1))}
+                    className="p-1 rounded-lg hover:bg-[#F5F2EC] text-[#1F2421] cursor-pointer"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <span className="text-sm font-bold text-[#1F2421] min-w-[72px] text-center">
+                    {viewServings} pers.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setViewServings((s) => Math.min(20, s + 1))}
+                    className="p-1 rounded-lg hover:bg-[#F5F2EC] text-[#1F2421] cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Ingredients scaled */}
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#3D7A5E] mb-2.5">
+                  Ingrédients ({viewServings} pers.)
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {viewingRecipe.ingredients.map((ing, idx) => {
+                    const scaled = scaleAmount(
+                      ing.amount,
+                      viewingRecipe.base_servings,
+                      viewServings,
+                      ing.unit
+                    );
+                    const qty = formatScaledQuantity(scaled, ing.unit);
+                    return (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#EFEAE2] text-sm"
+                      >
+                        <span className="text-[#1F2421] font-medium truncate">
+                          <span className="mr-1.5 text-xs">
+                            {CATEGORY_EMOJI[ing.category] || '•'}
+                          </span>
+                          {ing.name}
+                          {ing.optional && (
+                            <span className="ml-1 text-[11px] text-[#7A837D]">(opt.)</span>
+                          )}
+                        </span>
+                        {qty && (
+                          <span className="shrink-0 font-bold text-xs px-2 py-0.5 rounded-md bg-white border border-[#E5DFD6] text-[#2E5F48]">
+                            {qty}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Preparation steps */}
+              {viewingRecipe.steps && (
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#3D7A5E] mb-2.5">
+                    Préparation
+                  </h3>
+                  <ol className="space-y-2.5">
+                    {viewingRecipe.steps
+                      .split('\n')
+                      .filter((s) => s.trim())
+                      .map((step, idx) => (
+                        <li key={idx} className="flex items-start gap-3 text-sm text-[#2E3530]">
+                          <span className="w-6 h-6 rounded-full bg-[#EEF5F1] text-[#2E5F48] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                            {idx + 1}
+                          </span>
+                          <span className="leading-relaxed">
+                            <ThermomixStepText
+                              text={step}
+                              highlight={viewingRecipe.is_thermomix}
+                            />
+                          </span>
+                        </li>
+                      ))}
+                  </ol>
+                </div>
+              )}
+
+              {/* Thermomix / Cookidoo Bridge Box */}
+              <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#EAE4DC] space-y-3">
+                <div className="text-xs font-bold text-[#1F2421] flex items-center gap-1.5">
+                  <span>🍲</span>
+                  Envoyer vers mon Thermomix / Cookidoo
+                </div>
+
+                {/* Direct Cookidoo calendar planning if recipe came from Cookidoo */}
+                {viewingRecipe.external_id && (
+                  <div className="flex flex-wrap items-center gap-2 pb-2.5 border-b border-[#EAE4DC]">
+                    <input
+                      type="date"
+                      value={planDay}
+                      onChange={(e) => setPlanDay(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={planningCookidoo}
+                      onClick={() => handlePlanOnCookidoo(viewingRecipe)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      {planningCookidoo
+                        ? 'Envoi...'
+                        : 'Planifier dans Cookidoo (Ma semaine)'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Official Schema.org JSON-LD export link for Cookidoo "Mes créations" */}
+                <div className="space-y-2">
+                  <p className="text-[11px] text-[#5D6660] leading-relaxed">
+                    Génère un lien compatible <strong>Schema.org / JSON-LD</strong> à coller dans{' '}
+                    <strong>Cookidoo &rarr; Mes créations &rarr; Importer une recette</strong> pour
+                    l’afficher sur l’écran de ton Thermomix.
+                  </p>
+                  {shareUrl ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={shareUrl}
+                        className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs text-[#3F4842]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(shareUrl);
+                          onToast('Lien copié !');
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1F2421] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Copier
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sharingBusy}
+                        onClick={() => handleRevokeShareLink(viewingRecipe)}
+                        className="px-2.5 py-1.5 rounded-lg text-xs text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
+                      >
+                        Désactiver
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={sharingBusy}
+                      onClick={() => handleGenerateShareLink(viewingRecipe)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#DDD6CC] hover:border-[#3D7A5E] text-xs font-semibold text-[#1F2421] cursor-pointer"
+                    >
+                      <Link2 className="w-3.5 h-3.5 text-[#3D7A5E]" />
+                      {sharingBusy
+                        ? 'Génération...'
+                        : 'Générer le lien d’export Cookidoo « Mes créations »'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-4 border-t border-[#F1ECE5] bg-[#FAF8F5]/70 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => handleToggleMenu(viewingRecipe)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold border border-[#DDD6CC] bg-white text-[#1F2421] hover:border-[#3D7A5E] cursor-pointer"
+              >
+                {viewingRecipe.in_menu ? 'Retirer du menu' : '+ Ajouter au menu'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingRecipe;
+                  const srv = viewServings;
+                  setViewingRecipe(null);
+                  setShoppingFromMenu(false);
+                  setShoppingEntries([{ recipe: target, servings: srv }]);
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold transition cursor-pointer"
+              >
+                <ShoppingCart className="w-4 h-4" />
+                Ajouter aux courses ({viewServings} pers.)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create / Edit Recipe Modal */}
+      {editorOpen && (
+        <RecipeModal
+          recipe={editingRecipe}
+          defaultServings={defaultServings}
+          onClose={() => setEditorOpen(false)}
+          onSave={handleSaveRecipe}
+          onDelete={handleDeleteRecipe}
+        />
+      )}
+
+      {/* Thermomix & Cookidoo Hub Modal */}
+      {thermomixHubOpen && (
+        <ThermomixHubModal
+          onClose={() => setThermomixHubOpen(false)}
+          onRecipesChanged={onRefresh}
+          onOpenSettings={onGoToSettings}
+          onGoToShopping={onGoToShopping}
+          onToast={onToast}
+        />
+      )}
+
+      {/* Shopping Generation Preview Modal */}
+      {shoppingEntries && (
+        <RecipeShoppingModal
+          entries={shoppingEntries}
+          shoppingLists={shoppingLists}
+          stocks={stocks}
+          fromMenu={shoppingFromMenu}
+          onClose={() => setShoppingEntries(null)}
+          onAdded={async (msg) => {
+            await onRefresh();
+            onToast(msg);
+            onGoToShopping();
+          }}
+        />
+      )}
+    </div>
+  );
+}

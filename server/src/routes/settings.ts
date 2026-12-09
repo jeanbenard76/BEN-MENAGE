@@ -1,0 +1,123 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { db, getAllSettings, setSetting } from '../db.js';
+import { requireAuth } from '../auth.js';
+import {
+  getDeadlineReminderCandidates,
+  getReminderCandidates,
+  runReminderDispatch,
+  sendTestEmail,
+} from '../scheduler.js';
+
+const router = Router();
+router.use(requireAuth);
+
+const ALLOWED_KEYS = [
+  'household_name',
+  'app_url',
+  'email_enabled',
+  'email_check_time',
+  'default_grace_days',
+  'reminder_cooldown_days',
+  'email_include_low_stock',
+  'email_mode',
+  'smtp_host',
+  'smtp_port',
+  'smtp_secure',
+  'smtp_user',
+  'smtp_pass',
+  'smtp_from',
+] as const;
+
+router.get('/', (_req, res) => {
+  const raw = getAllSettings();
+  const safe: Record<string, string | boolean> = {};
+  for (const key of ALLOWED_KEYS) {
+    if (key === 'smtp_pass') {
+      safe.smtp_pass_configured = Boolean(raw.smtp_pass && raw.smtp_pass.length > 0);
+      safe.smtp_pass = '';
+    } else {
+      safe[key] = raw[key] ?? '';
+    }
+  }
+  safe.last_scheduler_run_date = raw.last_scheduler_run_date ?? '';
+
+  const previewTasks = getReminderCandidates(true);
+  const previewDeadlines = getDeadlineReminderCandidates(true);
+  const emailLogs = db
+    .prepare('SELECT * FROM email_logs ORDER BY sent_at DESC LIMIT 25')
+    .all();
+
+  res.json({
+    settings: safe,
+    previewTasks,
+    previewDeadlines,
+    emailLogs,
+  });
+});
+
+const updateSettingsSchema = z.object({
+  household_name: z.string().trim().min(1).max(60).optional(),
+  app_url: z.string().trim().max(250).optional(),
+  email_enabled: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
+  email_check_time: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/, 'Format HH:MM requis')
+    .optional(),
+  default_grace_days: z.union([z.number().int().min(0).max(30), z.string()]).optional(),
+  reminder_cooldown_days: z.union([z.number().int().min(1).max(30), z.string()]).optional(),
+  email_include_low_stock: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
+  email_mode: z.enum(['shared_digest', 'per_user']).optional(),
+  smtp_host: z.string().trim().max(160).optional(),
+  smtp_port: z.union([z.number().int().min(1).max(65535), z.string()]).optional(),
+  smtp_secure: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
+  smtp_user: z.string().trim().max(160).optional(),
+  smtp_pass: z.string().max(250).optional(),
+  smtp_from: z.string().trim().max(200).optional(),
+});
+
+router.put('/', (req, res) => {
+  const parsed = updateSettingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Paramètres invalides' });
+    return;
+  }
+
+  const data = parsed.data;
+  for (const [key, val] of Object.entries(data)) {
+    if (val === undefined) continue;
+    // Do not erase existing SMTP password when left blank in the UI form
+    if (key === 'smtp_pass' && val === '') continue;
+    setSetting(key, String(val));
+  }
+
+  res.json({ ok: true });
+});
+
+router.post('/test-email', async (req, res) => {
+  const targetEmail =
+    typeof req.body?.email === 'string' && req.body.email.includes('@')
+      ? req.body.email.trim()
+      : req.user!.email;
+
+  try {
+    await sendTestEmail(targetEmail);
+    res.json({ ok: true, message: `Email de test envoyé à ${targetEmail}.` });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erreur SMTP inconnue';
+    res.status(400).json({ error: `Échec de l’envoi : ${msg}` });
+  }
+});
+
+router.post('/send-reminders-now', async (req, res) => {
+  const ignoreCooldown = req.body?.ignoreCooldown !== false;
+  try {
+    const result = await runReminderDispatch({ manual: true, ignoreCooldown });
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erreur SMTP inconnue';
+    res.status(400).json({ error: `Échec de l’envoi : ${msg}` });
+  }
+});
+
+export default router;
