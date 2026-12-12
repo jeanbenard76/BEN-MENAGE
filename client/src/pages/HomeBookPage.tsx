@@ -619,7 +619,7 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
                             onToast(ok ? `« ${n.title} » copié !` : 'Copie impossible sur ce navigateur.');
                           }}
                           className="shrink-0 p-1 rounded-lg text-[#5D6660] hover:text-[#3D7A5E] hover:bg-white cursor-pointer"
-                          title="Copier"
+                          title="Copier le code / valeur"
                         >
                           <Copy className="w-3.5 h-3.5" />
                         </button>
@@ -627,11 +627,53 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
                     )}
 
                     {n.details && (
-                      <p className="mt-2.5 text-xs text-[#5D6660] whitespace-pre-line leading-relaxed">
-                        {n.details}
-                      </p>
+                      <div className="mt-2.5 flex items-start justify-between gap-2 px-3 py-2 rounded-xl bg-[#FCFAF7] border border-[#F1ECE5]">
+                        <p className="text-xs text-[#5D6660] whitespace-pre-line leading-relaxed select-text flex-1">
+                          {n.details}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await copyTextSafe(n.details);
+                            onToast(
+                              ok
+                                ? `Description de « ${n.title} » copiée !`
+                                : 'Copie impossible sur ce navigateur.'
+                            );
+                          }}
+                          className="shrink-0 p-1 rounded-lg text-[#5D6660] hover:text-[#3D7A5E] hover:bg-white cursor-pointer"
+                          title="Copier le message / description"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     )}
                   </div>
+
+                  {(n.value || n.details) && (
+                    <div className="pt-2 border-t border-[#F4F0EA] flex justify-end">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const parts = [
+                            `${meta.emoji} ${n.title}`,
+                            n.value ? n.value : '',
+                            n.details ? n.details : '',
+                          ].filter(Boolean);
+                          const ok = await copyTextSafe(parts.join('\n'));
+                          onToast(
+                            ok
+                              ? `Fiche complète « ${n.title} » copiée pour tes invités !`
+                              : 'Copie impossible sur ce navigateur.'
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Copier tout (invités)
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })

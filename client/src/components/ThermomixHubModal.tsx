@@ -443,6 +443,27 @@ export function ThermomixHubModal({
                     )}
                   </div>
 
+                  {/* Preview & editable preparation steps before importing */}
+                  <div className="space-y-1.5">
+                    <label className="flex items-center justify-between text-xs font-semibold text-[#3F4842]">
+                      <span>Étapes de préparation</span>
+                      <span className="font-normal text-[#6B746E]">
+                        {preview.steps.trim()
+                          ? `${preview.steps.split('\n').filter((s) => s.trim()).length} étape(s) extraite(s)`
+                          : 'Aucune étape extraite (tu peux les coller ici)'}
+                      </span>
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={preview.steps}
+                      onChange={(e) =>
+                        setPreview((prev) => (prev ? { ...prev, steps: e.target.value } : prev))
+                      }
+                      placeholder="1 étape par ligne (ex. Mettre les oignons dans le bol et hacher 5 sec / Vit. 5…)"
+                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] bg-white text-xs text-[#1F2421] focus:outline-none focus:border-[#3D7A5E]"
+                    />
+                  </div>
+
                   <div className="flex justify-end gap-2 pt-2 border-t border-[#EAE4DC]">
                     <button
                       type="button"
@@ -543,6 +564,26 @@ export function ThermomixHubModal({
                         {ing.name}
                       </span>
                     ))}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="flex items-center justify-between text-xs font-semibold text-[#3F4842]">
+                      <span>Étapes de préparation</span>
+                      <span className="font-normal text-[#6B746E]">
+                        {preview.steps.trim()
+                          ? `${preview.steps.split('\n').filter((s) => s.trim()).length} étape(s) extraite(s)`
+                          : 'Aucune étape détectée (tu peux les coller ici)'}
+                      </span>
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={preview.steps}
+                      onChange={(e) =>
+                        setPreview((prev) => (prev ? { ...prev, steps: e.target.value } : prev))
+                      }
+                      placeholder="1 étape par ligne…"
+                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] bg-white text-xs text-[#1F2421] focus:outline-none focus:border-[#3D7A5E]"
+                    />
                   </div>
 
                   <div className="flex justify-end gap-2 pt-2 border-t border-[#EAE4DC]">

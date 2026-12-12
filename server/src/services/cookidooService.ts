@@ -13,7 +13,7 @@ import {
   parseFrenchIngredientLine,
 } from './ingredientParser.js';
 import { hydrateSingleRecipe } from '../routes/recipes.js';
-import type { ImportedRecipePreview } from './urlImporter.js';
+import { extractStepsFromHtml, type ImportedRecipePreview } from './urlImporter.js';
 
 export interface CookidooCachedProfile {
   username: string;
@@ -177,6 +177,101 @@ function mapCookidooCategory(categories: Array<{ name: string }>, title: string)
   return { category: 'Plat', emoji: '🍲' };
 }
 
+function extractStepsFromCookidooDetails(
+  stepGroups?: Array<{ title?: string; recipeSteps?: Array<{ title?: string; formattedText?: string }> }>
+): string[] {
+  const stepLines: string[] = [];
+  for (const group of stepGroups || []) {
+    if (group.title) stepLines.push(`— ${group.title} —`);
+    for (const st of group.recipeSteps || []) {
+      const clean = stripHtmlTags(st.formattedText || st.title || '');
+      if (clean) stepLines.push(clean);
+    }
+  }
+  return stepLines;
+}
+
+/**
+ * Fallback when Cookidoo's standard JSON endpoint omits recipeStepGroups:
+ * fetches the recipe page / full JSON authenticated with the client's access token.
+ */
+async function fetchCookidooStepsFallback(client: Cookidoo, recipeUrl: string): Promise<string[]> {
+  if (!recipeUrl) return [];
+  const token = client.authData?.accessToken;
+  const authHeaders: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+    'Accept-Language': 'fr-FR,fr;q=0.9',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  // 1. Try Vorwerk full JSON media type (some locales return preparationSteps / recipeStepGroups here)
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(recipeUrl, {
+      signal: controller.signal,
+      headers: {
+        ...authHeaders,
+        Accept: 'application/vnd.vorwerk.recipe.full+json, application/json',
+      },
+    });
+    clearTimeout(t);
+    if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
+      const raw = (await res.json()) as Record<string, unknown>;
+      const fromGroups = extractStepsFromCookidooDetails(
+        (raw.recipeStepGroups || raw.stepGroups) as Array<{
+          title?: string;
+          recipeSteps?: Array<{ title?: string; formattedText?: string }>;
+        }>
+      );
+      if (fromGroups.length > 0) return fromGroups;
+
+      const rawPrep = raw.preparationSteps || raw.instructions || raw.steps;
+      if (Array.isArray(rawPrep)) {
+        const lines = rawPrep
+          .map((item) => {
+            if (typeof item === 'string') return stripHtmlTags(item);
+            if (item && typeof item === 'object') {
+              const obj = item as Record<string, unknown>;
+              return stripHtmlTags(
+                String(obj.formattedText || obj.text || obj.description || obj.title || '')
+              );
+            }
+            return '';
+          })
+          .filter(Boolean);
+        if (lines.length > 0) return lines;
+      }
+    }
+  } catch {
+    // fall through to HTML extraction
+  }
+
+  // 2. Fetch authenticated Cookidoo HTML page and extract #preparation-steps
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 10000);
+    const res = await fetch(recipeUrl, {
+      signal: controller.signal,
+      headers: {
+        ...authHeaders,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+    });
+    clearTimeout(t);
+    if (res.ok) {
+      const html = await res.text();
+      const htmlSteps = extractStepsFromHtml(html);
+      if (htmlSteps.length > 0) return htmlSteps;
+    }
+  } catch {
+    // ignore fallback failure
+  }
+
+  return [];
+}
+
 export async function getCookidooRecipePreview(recipeId: string): Promise<ImportedRecipePreview> {
   const client = await getCookidooClient();
   const details = await client.getRecipeDetails(recipeId);
@@ -187,13 +282,9 @@ export async function getCookidooRecipePreview(recipeId: string): Promise<Import
   const baseServings = Math.max(1, Math.min(24, details.servingSize || 4));
   const mapped = mapCookidooCategory(details.categories || [], details.name);
 
-  const stepLines: string[] = [];
-  for (const group of details.stepGroups || []) {
-    if (group.title) stepLines.push(`— ${group.title} —`);
-    for (const st of group.recipeSteps || []) {
-      const clean = stripHtmlTags(st.formattedText || '');
-      if (clean) stepLines.push(clean);
-    }
+  let stepLines = extractStepsFromCookidooDetails(details.stepGroups);
+  if (stepLines.length === 0 && details.url) {
+    stepLines = await fetchCookidooStepsFallback(client, details.url);
   }
 
   const description =
@@ -219,6 +310,10 @@ export async function getCookidooRecipePreview(recipeId: string): Promise<Import
     external_id: recipeId,
     image_url: details.image || details.thumbnail || '',
     utensils: (details.utensils || []).join(', ').slice(0, 290),
+    warning:
+      stepLines.length === 0
+        ? 'Ingrédients récupérés ! Cookidoo ne partage pas les étapes guidées sur cette recette via l’API : tu peux les coller ci-dessous ou les suivre directement sur ton Thermomix.'
+        : undefined,
   };
 }
 
@@ -236,13 +331,9 @@ export async function importCookidooRecipeIntoDb(
   const baseServings = Math.max(1, Math.min(24, details.servingSize || 4));
   const mapped = mapCookidooCategory(details.categories || [], details.name);
 
-  const stepLines: string[] = [];
-  for (const group of details.stepGroups || []) {
-    if (group.title) stepLines.push(`— ${group.title} —`);
-    for (const st of group.recipeSteps || []) {
-      const clean = stripHtmlTags(st.formattedText || '');
-      if (clean) stepLines.push(clean);
-    }
+  let stepLines = extractStepsFromCookidooDetails(details.stepGroups);
+  if (stepLines.length === 0 && details.url) {
+    stepLines = await fetchCookidooStepsFallback(client, details.url);
   }
 
   const description =

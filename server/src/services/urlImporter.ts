@@ -170,24 +170,102 @@ function extractInstructions(val: unknown): string[] {
   if (Array.isArray(val)) {
     const out: string[] = [];
     for (const item of val) {
-      if (typeof item === 'string') {
-        const clean = decodeHtmlEntities(item);
-        if (clean) out.push(clean);
-      } else if (item && typeof item === 'object') {
-        const obj = item as Record<string, unknown>;
-        if (obj.itemListElement) {
-          out.push(...extractInstructions(obj.itemListElement));
-        } else if (typeof obj.text === 'string') {
-          const clean = decodeHtmlEntities(obj.text);
-          if (clean) out.push(clean);
-        } else if (typeof obj.name === 'string') {
-          const clean = decodeHtmlEntities(obj.name);
-          if (clean) out.push(clean);
-        }
-      }
+      out.push(...extractInstructions(item));
     }
     return out;
   }
+  if (typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    const out: string[] = [];
+    if (obj.itemListElement) {
+      if (typeof obj.name === 'string' && obj.name.trim()) {
+        out.push(`— ${decodeHtmlEntities(obj.name)} —`);
+      }
+      out.push(...extractInstructions(obj.itemListElement));
+      return out;
+    }
+    if (typeof obj.text === 'string') {
+      const clean = decodeHtmlEntities(obj.text);
+      if (clean) return [clean];
+    }
+    if (typeof obj.description === 'string') {
+      const clean = decodeHtmlEntities(obj.description);
+      if (clean) return [clean];
+    }
+    if (typeof obj.name === 'string') {
+      const clean = decodeHtmlEntities(obj.name);
+      if (clean) return [clean];
+    }
+  }
+  return [];
+}
+
+/**
+ * Fallback HTML step extractor for Cookidoo (#preparation-steps), Cookomix (WPRM),
+ * Espace Recettes, Yummix and French recipe blogs when JSON-LD omits recipeInstructions.
+ */
+export function extractStepsFromHtml(html: string): string[] {
+  const cleanHtml = html
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '');
+
+  const extractListItems = (fragment: string): string[] => {
+    const steps: string[] = [];
+    const liRegex = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = liRegex.exec(fragment)) !== null) {
+      const text = decodeHtmlEntities(m[1]).replace(/^\d+\s*[.):-]\s*/, '').trim();
+      if (text.length >= 10) steps.push(text);
+    }
+    return steps;
+  };
+
+  // 1. Cookidoo / Espace Recettes / WPRM specific containers
+  const containerPatterns = [
+    /<(?:ol|ul|div|section)[^>]*(?:id|class)=["'][^"']*(?:preparation-steps|recipe-steps|steps-list|recipe-instructions|wprm-recipe-instructions|tasty-recipes-instructions|etapes)[^"']*["'][^>]*>([\s\S]*?)<\/(?:ol|ul|div|section)>/gi,
+    /<(?:ol|ul|div)[^>]*itemprop=["']recipeInstructions["'][^>]*>([\s\S]*?)<\/(?:ol|ul|div)>/gi,
+  ];
+  for (const re of containerPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(cleanHtml)) !== null) {
+      const items = extractListItems(m[1]);
+      if (items.length > 0) return items;
+      // Sometimes steps are <p> or <div> elements inside the container
+      const pSteps: string[] = [];
+      const pRe = /<(?:p|div)[^>]*>([\s\S]*?)<\/(?:p|div)>/gi;
+      let pm: RegExpExecArray | null;
+      while ((pm = pRe.exec(m[1])) !== null) {
+        const t = decodeHtmlEntities(pm[1]).replace(/^\d+\s*[.):-]\s*/, '').trim();
+        if (t.length >= 15) pSteps.push(t);
+      }
+      if (pSteps.length > 0) return pSteps;
+    }
+  }
+
+  // 2. Individual WPRM / Microdata step nodes
+  const singleStepPatterns = [
+    /<(?:div|span|p|li)[^>]*class=["'][^"']*(?:wprm-recipe-instruction-text|preparation-step|recipe-step-text|step-description)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|span|p|li)>/gi,
+    /<[^>]*itemprop=["']recipeInstructions["'][^>]*>([\s\S]*?)<\/[^>]+>/gi,
+  ];
+  for (const re of singleStepPatterns) {
+    const out: string[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(cleanHtml)) !== null) {
+      const t = decodeHtmlEntities(m[1]).replace(/^\d+\s*[.):-]\s*/, '').trim();
+      if (t.length >= 12) out.push(t);
+    }
+    if (out.length > 0) return out;
+  }
+
+  // 3. Generic fallback: <ol> right after a "Préparation" / "Étapes" heading
+  const headingOl = cleanHtml.match(
+    /<h[1-4][^>]*>[^<]*(?:pr[ée]paration|[ée]tapes|instructions|r[ée]alisation)[^<]*<\/h[1-4]>[\s\S]{0,600}?<ol[^>]*>([\s\S]*?)<\/ol>/i
+  );
+  if (headingOl) {
+    const items = extractListItems(headingOl[1]);
+    if (items.length > 0) return items;
+  }
+
   return [];
 }
 
@@ -343,7 +421,10 @@ export async function importRecipeFromUrl(rawUrl: string): Promise<ImportedRecip
     .map((line) => parseFrenchIngredientLine(decodeHtmlEntities(String(line || ''))))
     .filter((i) => i.name.length > 0);
 
-  const stepsArr = extractInstructions(jsonLd.recipeInstructions);
+  let stepsArr = extractInstructions(jsonLd.recipeInstructions);
+  if (stepsArr.length === 0) {
+    stepsArr = extractStepsFromHtml(html);
+  }
   const steps = stepsArr.join('\n');
 
   const isThermomix = detectThermomixContent(`${title} ${description} ${steps}`, parsedUrl.toString());
@@ -434,22 +515,37 @@ export function parseRecipeFromText(
   let section: 'header' | 'ingredients' | 'steps' | 'ignore' = 'header';
 
   for (const line of lines) {
-    if (/^(?:ingr[ée]dients?|pour la recette)\s*:?$/i.test(line)) {
+    if (/^(?:ingr[ée]dients?(?:\s+de\s+la\s+recette|\s+pour\b.*)?|pour la recette)\s*:?$/i.test(line)) {
       section = 'ingredients';
       continue;
     }
-    if (/^(?:pr[ée]paration|[ée]tapes?|instructions?|recette|d[ée]roul[ée])\s*:?$/i.test(line)) {
+    if (
+      /^(?:pr[ée]paration(?:\s+(?:de\s+la\s+recette|\(.*?\)|au\s+thermomix|tm\d))?|[ée]tapes?(?:\s+de\s+pr[ée]paration)?|mode\s+de\s+pr[ée]paration|instructions?|recette|d[ée]roul[ée]|r[ée]alisation|marche\s+[àa]\s+suivre)\s*:?$/i.test(
+        line
+      )
+    ) {
       section = 'steps';
       continue;
     }
-    if (/^(?:ustensiles?|accessoires?|conseils?|astuces?|valeurs nutritionnelles?)\s*:?$/i.test(line)) {
+    if (/^(?:ustensiles?|accessoires?|conseils?|astuces?|valeurs nutritionnelles?|informations?\s+nutritionnelles?)\s*:?$/i.test(line)) {
       section = 'ignore';
       continue;
     }
 
+    const looksLikeStepLine =
+      /^(?:[ée]tape\s*\d+\s*[:.-]?|\d+\s*[.)]\s+[A-ZÉÈÊÀÂÙÎÔŒ])/i.test(line) ||
+      (/\b(?:thermomix|varoma|gobelet|spatule|sens\s+inverse|vitesse\s*\d|vit\.?\s*\d|bol\b|mixe[rz]|p[ée]trir|pr[ée]chauffe[rz]|faire\s+revenir|ajouter|verser|mettre|couper|hacher)\b/i.test(
+        line
+      ) &&
+        line.length >= 25);
+
     if (section === 'header') {
       if (!title && !/^(?:pr[ée]paration|cuisson|temps|difficult[ée]|pour \d|\d+\s*pers)/i.test(line)) {
         title = line.slice(0, 140);
+      } else if (looksLikeStepLine) {
+        section = 'steps';
+        const cleaned = line.replace(/^(?:[ée]tape\s*\d+\s*[:.-]?|\d+\s*[.)])\s*/i, '').trim();
+        if (cleaned) stepLines.push(cleaned);
       } else if (/^\d|^½|^¼/.test(line) && line.length < 75) {
         // Looks like user pasted ingredients right away without an "Ingrédients" header
         section = 'ingredients';
@@ -458,15 +554,16 @@ export function parseRecipeFromText(
     } else if (section === 'ingredients') {
       // Skip noise lines like "Pour 4 portions"
       if (/^(?:pour\s+\d|\d+\s*(?:portions?|personnes?))/i.test(line)) continue;
-      // If a long sentence starts with a numbered step ("1. Mettre..."), switch to steps
-      if (/^\d+[.)]\s+[A-ZÉÈÊÀÂ]/.test(line) && line.length > 45) {
+      // Switch to steps when encountering a numbered instruction or Thermomix action sentence
+      if (looksLikeStepLine) {
         section = 'steps';
-        stepLines.push(line.replace(/^\d+[.)]\s*/, ''));
+        const cleaned = line.replace(/^(?:[ée]tape\s*\d+\s*[:.-]?|\d+\s*[.)])\s*/i, '').trim();
+        if (cleaned) stepLines.push(cleaned);
       } else {
         ingLines.push(line);
       }
     } else if (section === 'steps') {
-      const cleaned = line.replace(/^(?:[ée]tape\s*\d+\s*[:.-]?|\d+[.)])\s*/i, '').trim();
+      const cleaned = line.replace(/^(?:[ée]tape\s*\d+\s*[:.-]?|\d+\s*[.)])\s*/i, '').trim();
       if (cleaned) stepLines.push(cleaned);
     }
   }
