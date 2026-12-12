@@ -142,16 +142,40 @@ export function Layout({
     },
   ];
 
-  // 4 primary thumb tabs + "Plus" drawer for the remaining pages
-  const mobilePrimaryIds: NavTab[] = ['dashboard', 'tasks', 'recipes', 'shopping'];
+  const navSections: Array<{
+    title?: string;
+    items: NavTab[];
+  }> = [
+    {
+      items: ['dashboard'],
+    },
+    {
+      title: 'Maison & Ménage',
+      items: ['tasks', 'plan', 'history'],
+    },
+    {
+      title: 'Cuisine & Courses',
+      items: ['shopping', 'recipes', 'stocks'],
+    },
+    {
+      title: 'Logement & Gestion',
+      items: ['energy', 'homebook', 'settings'],
+    },
+  ];
+
+  const navById = new globalThis.Map(navItems.map((n) => [n.id, n]));
+
+  // 4 primary daily thumb tabs + "Plus" grouped drawer for the remaining 6 pages
+  const mobilePrimaryIds: NavTab[] = ['dashboard', 'tasks', 'shopping', 'recipes'];
   const mobilePrimaryItems = mobilePrimaryIds
-    .map((id) => navItems.find((n) => n.id === id)!)
+    .map((id) => navById.get(id)!)
     .filter(Boolean);
 
-  const mobileMoreIds: NavTab[] = ['energy', 'plan', 'homebook', 'stocks', 'history', 'settings'];
-  const mobileMoreItems = mobileMoreIds
-    .map((id) => navItems.find((n) => n.id === id)!)
-    .filter(Boolean);
+  const mobileMoreGroups: Array<{ title: string; items: NavTab[] }> = [
+    { title: 'Maison & Placards', items: ['plan', 'stocks', 'history'] },
+    { title: 'Logement & Réglages', items: ['energy', 'homebook', 'settings'] },
+  ];
+  const mobileMoreIds: NavTab[] = mobileMoreGroups.flatMap((g) => g.items);
 
   const isMoreActive = mobileMoreIds.includes(activeTab);
   const moreAlertsCount = lowStockCount + upcomingDeadlinesCount;
@@ -184,42 +208,53 @@ export function Layout({
           </div>
         </div>
 
-        {/* Navigation links */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onChangeTab(item.id)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
-                  active
-                    ? 'bg-[#EEF5F1] text-[#24533E] font-semibold'
-                    : 'text-[#4C554F] hover:bg-[#FAF8F5] hover:text-[#1F2421]'
-                }`}
-              >
-                <span className="flex items-center gap-3">
-                  <Icon
-                    className={`w-[18px] h-[18px] ${
-                      active ? 'text-[#3D7A5E]' : 'text-[#7A837D]'
-                    }`}
-                  />
-                  {item.label}
-                </span>
-                {item.badge !== undefined && (
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                      badgeColors[item.badgeTone || 'sage']
+        {/* Navigation links grouped by natural daily workflow */}
+        <nav className="flex-1 px-3 py-3.5 space-y-4 overflow-y-auto">
+          {navSections.map((section, sIdx) => (
+            <div key={section.title || `sec-${sIdx}`} className="space-y-1">
+              {section.title && (
+                <div className="px-3.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#959E98]">
+                  {section.title}
+                </div>
+              )}
+              {section.items.map((tabId) => {
+                const item = navById.get(tabId);
+                if (!item) return null;
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onChangeTab(item.id)}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                      active
+                        ? 'bg-[#EEF5F1] text-[#24533E] font-semibold'
+                        : 'text-[#4C554F] hover:bg-[#FAF8F5] hover:text-[#1F2421]'
                     }`}
                   >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                    <span className="flex items-center gap-3">
+                      <Icon
+                        className={`w-[18px] h-[18px] ${
+                          active ? 'text-[#3D7A5E]' : 'text-[#7A837D]'
+                        }`}
+                      />
+                      {item.label}
+                    </span>
+                    {item.badge !== undefined && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                          badgeColors[item.badgeTone || 'sage']
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         {/* User footer */}
@@ -331,42 +366,55 @@ export function Layout({
               </div>
             </div>
 
-            {/* 2-column comfortable menu cards */}
-            <div className="grid grid-cols-2 gap-2.5">
-              {mobileMoreItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleMobileNav(item.id)}
-                    className={`flex items-center justify-between gap-2 p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                      active
-                        ? 'bg-[#EEF5F1] border-[#3D7A5E] text-[#24533E]'
-                        : 'bg-[#FAF8F5] border-[#EAE4DC] text-[#1F2421] active:bg-[#EFEAE2]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-5 h-5 shrink-0 ${
-                          active ? 'text-[#3D7A5E]' : 'text-[#5D6660]'
-                        }`}
-                      />
-                      <span className="text-xs font-semibold leading-tight">{item.label}</span>
-                    </div>
-                    {item.badge !== undefined && (
-                      <span
-                        className={`shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                          badgeColors[item.badgeTone || 'amber']
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+            {/* Grouped 2-column comfortable menu cards */}
+            <div className="space-y-3.5">
+              {mobileMoreGroups.map((group) => (
+                <div key={group.title} className="space-y-2">
+                  <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-[#959E98]">
+                    {group.title}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {group.items.map((tabId) => {
+                      const item = navById.get(tabId);
+                      if (!item) return null;
+                      const Icon = item.icon;
+                      const active = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleMobileNav(item.id)}
+                          className={`flex items-center justify-between gap-2 p-3 rounded-2xl border text-left active:scale-[0.98] transition cursor-pointer ${
+                            active
+                              ? 'bg-[#EEF5F1] border-[#3D7A5E] text-[#24533E]'
+                              : 'bg-[#FAF8F5] border-[#EAE4DC] text-[#1F2421] active:bg-[#EFEAE2]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Icon
+                              className={`w-4.5 h-4.5 shrink-0 ${
+                                active ? 'text-[#3D7A5E]' : 'text-[#5D6660]'
+                              }`}
+                            />
+                            <span className="text-xs font-semibold leading-tight">
+                              {item.label}
+                            </span>
+                          </div>
+                          {item.badge !== undefined && (
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                badgeColors[item.badgeTone || 'amber']
+                              }`}
+                            >
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {/* Account & Logout footer */}
