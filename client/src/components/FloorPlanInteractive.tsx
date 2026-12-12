@@ -75,7 +75,7 @@ export function FloorPlanInteractive({
             Plan interactif de l’appartement
           </h3>
           <p className="text-xs text-[#6B746E]">
-            Clique sur une pièce pour afficher et valider ses tâches
+            Touche ou clique sur une pièce pour afficher et valider ses tâches
           </p>
         </div>
 
@@ -102,6 +102,8 @@ export function FloorPlanInteractive({
           <img
             src="/floorplan.png"
             alt="Plan de l'appartement"
+            width={576}
+            height={353}
             className="w-full h-auto block select-none"
             draggable={false}
           />
@@ -232,6 +234,43 @@ export function FloorPlanInteractive({
             })}
           </svg>
         </div>
+
+        {/* Mobile 1-tap room chips (makes small rooms like WC/Couloir effortless on phones) */}
+        <div className="sm:hidden mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {planRooms.map((room) => {
+            const active = selectedRoomId === room.id;
+            const alertCnt =
+              room.stats.overdueCount > 0 ? room.stats.overdueCount : room.stats.dueSoonCount;
+            const dotCls =
+              room.stats.status === 'overdue'
+                ? 'bg-[#C84B4B]'
+                : room.stats.status === 'due_soon'
+                  ? 'bg-[#D4942A]'
+                  : 'bg-[#3D7A5E]';
+            return (
+              <button
+                key={`chip-${room.id}`}
+                type="button"
+                onClick={() => onSelectRoom(room.id)}
+                className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border active:scale-95 transition ${
+                  active
+                    ? 'bg-[#1F2421] text-white border-[#1F2421]'
+                    : 'bg-white text-[#1F2421] border-[#E5DFD6]'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${dotCls}`} />
+                <span>{SHORT_LABELS[room.id] || room.name}</span>
+                {alertCnt > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold text-white ${dotCls}`}
+                  >
+                    {alertCnt}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Footer info strip + Maison & Général button */}
@@ -264,7 +303,7 @@ export function FloorPlanInteractive({
             </div>
           ) : (
             <p className="text-xs text-[#6B746E]">
-              Survole ou clique sur une pièce pour inspecter son état en détail.
+              Touche ou clique sur une pièce pour inspecter son état en détail.
             </p>
           )}
         </div>

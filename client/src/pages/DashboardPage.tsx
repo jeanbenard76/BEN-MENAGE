@@ -1,14 +1,17 @@
 import {
   AlertCircle,
   ArrowRight,
+  BookMarked,
   CalendarClock,
   CheckCircle2,
+  ChefHat,
   Clock,
   History,
   Package,
   Plus,
   ShoppingCart,
   Sparkles,
+  Zap,
 } from 'lucide-react';
 import type { NavTab, Room, Summary, Task, User } from '../types';
 import { FloorPlanInteractive } from '../components/FloorPlanInteractive';
@@ -74,10 +77,46 @@ export function DashboardPage({
         <button
           type="button"
           onClick={() => onCreateTask()}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] active:scale-[0.98] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           Nouvelle tâche
+        </button>
+      </div>
+
+      {/* Mobile 1-tap quick shortcuts strip */}
+      <div className="lg:hidden flex items-center gap-2 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 pb-0.5">
+        <button
+          type="button"
+          onClick={() => onNavigate('shopping')}
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] active:scale-95 text-xs font-semibold text-[#1F2421] shadow-2xs"
+        >
+          <ShoppingCart className="w-3.5 h-3.5 text-[#3D7A5E]" />
+          Courses {summary.uncheckedShopping > 0 ? `(${summary.uncheckedShopping})` : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('recipes')}
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] active:scale-95 text-xs font-semibold text-[#1F2421] shadow-2xs"
+        >
+          <ChefHat className="w-3.5 h-3.5 text-[#D97742]" />
+          Recettes
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('energy')}
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] active:scale-95 text-xs font-semibold text-[#1F2421] shadow-2xs"
+        >
+          <Zap className="w-3.5 h-3.5 text-[#D4942A]" />
+          Énergie
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('homebook')}
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] active:scale-95 text-xs font-semibold text-[#1F2421] shadow-2xs"
+        >
+          <BookMarked className="w-3.5 h-3.5 text-[#3B6E9C]" />
+          Carnet
         </button>
       </div>
 

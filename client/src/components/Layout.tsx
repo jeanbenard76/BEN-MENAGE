@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   BookMarked,
   CheckSquare,
@@ -12,6 +12,7 @@ import {
   Package,
   Settings,
   ShoppingCart,
+  WifiOff,
   X,
   Zap,
 } from 'lucide-react';
@@ -46,6 +47,20 @@ export function Layout({
   children,
 }: LayoutProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== 'undefined' && navigator.onLine === false
+  );
+
+  useEffect(() => {
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => setIsOffline(false);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
 
   const navItems: Array<{
     id: NavTab;
@@ -280,6 +295,12 @@ export function Layout({
 
       {/* Main content area */}
       <main className="flex-1 lg:pl-64 pb-24 lg:pb-10 min-w-0">
+        {isOffline && (
+          <div className="bg-[#FEF5E7] border-b border-[#F2DCBA] px-4 py-2 text-xs font-semibold text-[#8E5B13] flex items-center justify-center gap-2">
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>Mode hors-ligne — consultation des données en cache</span>
+          </div>
+        )}
         <div className="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-7">{children}</div>
       </main>
 
@@ -290,7 +311,7 @@ export function Layout({
           onClick={() => setMoreOpen(false)}
         >
           <div
-            className="w-full bg-white rounded-t-3xl border-t border-[#EAE4DC] shadow-2xl px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
+            className="animate-sheet-up w-full bg-white rounded-t-3xl border-t border-[#EAE4DC] shadow-2xl px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Grab handle + header */}

@@ -13,6 +13,7 @@ import {
   Pin,
   Plus,
   RotateCcw,
+  Search,
   ShieldCheck,
   Trash2,
   X,
@@ -59,6 +60,7 @@ const CHECKLIST_EMOJIS = ['✈️', '🧳', '🥂', '🚗', '🏔️', '🏖️'
 
 export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
   const [subTab, setSubTab] = useState<SubTab>('deadlines');
+  const [search, setSearch] = useState('');
 
   // Deadline modal state
   const [deadlineModalOpen, setDeadlineModalOpen] = useState(false);
@@ -97,6 +99,22 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
   const alertDeadlinesCount = data.deadlines.filter(
     (d) => !d.completed && (d.status === 'overdue' || d.status === 'upcoming')
   ).length;
+
+  const filteredDeadlines = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return data.deadlines;
+    return data.deadlines.filter((d) =>
+      `${d.title} ${d.provider} ${d.reference} ${d.notes} ${d.category}`.toLowerCase().includes(q)
+    );
+  }, [data.deadlines, search]);
+
+  const filteredNotes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return data.notes;
+    return data.notes.filter((n) =>
+      `${n.title} ${n.value} ${n.details} ${n.category}`.toLowerCase().includes(q)
+    );
+  }, [data.notes, search]);
 
   const activeChecklist: Checklist | undefined =
     data.checklists.find((c) => c.id === activeChecklistId) || data.checklists[0];
@@ -440,20 +458,41 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
         })}
       </div>
 
+      {/* Quick search bar on Deadlines & Notes */}
+      {(subTab === 'deadlines' || subTab === 'notes') && (
+        <div className="relative">
+          <Search className="w-4 h-4 text-[#8C968F] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={
+              subTab === 'notes'
+                ? 'Rechercher un code, Wi-Fi, contact, appareil…'
+                : 'Rechercher une garantie, assurance, échéance…'
+            }
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#EAE4DC] text-sm focus:outline-none focus:border-[#3D7A5E]"
+          />
+        </div>
+      )}
+
       {/* ===================== TAB 1: DEADLINES & WARRANTIES ===================== */}
       {subTab === 'deadlines' && (
         <div className="space-y-3">
-          {data.deadlines.length === 0 ? (
+          {filteredDeadlines.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#EAE4DC] py-14 text-center">
               <ShieldCheck className="w-10 h-10 text-[#3D7A5E] mx-auto mb-2 opacity-75" />
-              <p className="font-semibold text-[#1F2421]">Aucune échéance enregistrée</p>
+              <p className="font-semibold text-[#1F2421]">
+                {search.trim() ? 'Aucune échéance trouvée' : 'Aucune échéance enregistrée'}
+              </p>
               <p className="text-xs text-[#6B746E] mt-1">
-                Ajoute tes garanties (Thermomix, électroménager), assurance habitation ou entretiens
-                annuels.
+                {search.trim()
+                  ? 'Essaie un autre mot-clé.'
+                  : 'Ajoute tes garanties (Thermomix, électroménager), assurance habitation ou entretiens annuels.'}
               </p>
             </div>
           ) : (
-            data.deadlines.map((d) => {
+            filteredDeadlines.map((d) => {
               const meta = DEADLINE_CAT_META[d.category] || DEADLINE_CAT_META.logement;
               const badgeCls =
                 d.status === 'done'
@@ -567,13 +606,15 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
       {/* ===================== TAB 2: APARTMENT INFO NOTES ===================== */}
       {subTab === 'notes' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {data.notes.length === 0 ? (
+          {filteredNotes.length === 0 ? (
             <div className="md:col-span-2 bg-white rounded-2xl border border-[#EAE4DC] py-14 text-center">
               <BookOpen className="w-10 h-10 text-[#3D7A5E] mx-auto mb-2 opacity-75" />
-              <p className="font-semibold text-[#1F2421]">Aucune fiche dans le carnet</p>
+              <p className="font-semibold text-[#1F2421]">
+                {search.trim() ? 'Aucune fiche trouvée' : 'Aucune fiche dans le carnet'}
+              </p>
             </div>
           ) : (
-            data.notes.map((n) => {
+            filteredNotes.map((n) => {
               const meta = NOTE_CAT_META[n.category] || NOTE_CAT_META.infos;
               return (
                 <div

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -37,6 +37,30 @@ export function TaskRow({
 }: TaskRowProps) {
   const [busy, setBusy] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
+  const [showSnoozeMenu, setShowSnoozeMenu] = useState(false);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showPicker && !showSnoozeMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (rowRef.current && !rowRef.current.contains(e.target as Node)) {
+        setShowPicker(false);
+        setShowSnoozeMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowPicker(false);
+        setShowSnoozeMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showPicker, showSnoozeMenu]);
 
   const cat = CATEGORY_LABELS[task.category] || CATEGORY_LABELS.menage;
 
@@ -50,6 +74,7 @@ export function TaskRow({
   async function handleQuickComplete(userId?: number) {
     setBusy(true);
     setShowPicker(false);
+    setShowSnoozeMenu(false);
     try {
       await onComplete(task, userId);
     } finally {
@@ -57,10 +82,11 @@ export function TaskRow({
     }
   }
 
-  async function handleSnooze() {
+  async function handleSnooze(days: number) {
     setBusy(true);
+    setShowSnoozeMenu(false);
     try {
-      await onSnooze(task, 2);
+      await onSnooze(task, days);
     } finally {
       setBusy(false);
     }
@@ -68,28 +94,36 @@ export function TaskRow({
 
   return (
     <div
-      className={`group relative bg-white rounded-xl border transition-all p-3.5 sm:p-4 ${
+      ref={rowRef}
+      className={`group relative bg-white rounded-2xl border transition-all p-3.5 sm:p-4 ${
         task.status === 'overdue'
           ? 'border-[#F2CECE] hover:border-[#E2A9A9]'
           : 'border-[#EAE4DC] hover:border-[#D4CCC1]'
       }`}
     >
       <div className="flex items-start gap-3">
-        {/* 1-click Complete button */}
+        {/* 1-click Complete button (comfortable 40px touch target) */}
         <button
           type="button"
           disabled={busy}
           onClick={() => handleQuickComplete()}
+          aria-label={`Valider ${task.title}`}
           title="Marquer comme fait aujourd’hui"
-          className={`mt-0.5 shrink-0 w-7 h-7 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer ${
-            busy
-              ? 'bg-[#3D7A5E] border-[#3D7A5E] text-white scale-95'
-              : task.status === 'overdue'
-                ? 'border-[#C84B4B]/60 text-transparent hover:bg-[#3D7A5E] hover:border-[#3D7A5E] hover:text-white'
-                : 'border-[#C8C0B4] text-transparent hover:bg-[#3D7A5E] hover:border-[#3D7A5E] hover:text-white'
+          className={`shrink-0 w-10 h-10 -ml-1 -mt-0.5 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+            busy ? 'opacity-70' : ''
           }`}
         >
-          <Check className="w-4 h-4 stroke-[2.5]" />
+          <span
+            className={`w-7 h-7 rounded-full border-2 flex items-center justify-center transition-all ${
+              busy
+                ? 'bg-[#3D7A5E] border-[#3D7A5E] text-white scale-95'
+                : task.status === 'overdue'
+                  ? 'border-[#C84B4B]/70 text-transparent hover:bg-[#3D7A5E] hover:border-[#3D7A5E] hover:text-white'
+                  : 'border-[#C8C0B4] text-transparent hover:bg-[#3D7A5E] hover:border-[#3D7A5E] hover:text-white'
+            }`}
+          >
+            <Check className="w-4 h-4 stroke-[2.5]" />
+          </span>
         </button>
 
         {/* Task content */}
@@ -175,7 +209,7 @@ export function TaskRow({
                 type="button"
                 disabled={busy}
                 onClick={() => handleQuickComplete()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#3D7A5E] text-white hover:bg-[#2E5F48] transition cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#3D7A5E] text-white hover:bg-[#2E5F48] active:scale-95 transition cursor-pointer disabled:opacity-50"
               >
                 <Check className="w-3.5 h-3.5" />
                 Fait !
@@ -186,19 +220,22 @@ export function TaskRow({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => setShowPicker((v) => !v)}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F6F3EE] text-[#4C554F] hover:bg-[#ECE6DD] transition cursor-pointer"
+                    onClick={() => {
+                      setShowSnoozeMenu(false);
+                      setShowPicker((v) => !v);
+                    }}
+                    className="px-3 py-2 rounded-xl text-xs font-medium bg-[#F6F3EE] text-[#4C554F] hover:bg-[#ECE6DD] active:scale-95 transition cursor-pointer"
                   >
                     Fait par…
                   </button>
                   {showPicker && (
-                    <div className="absolute left-0 top-full mt-1 z-20 bg-white border border-[#E5DFD6] rounded-xl shadow-lg p-1.5 min-w-[150px]">
+                    <div className="absolute left-0 top-full mt-1 z-20 bg-white border border-[#E5DFD6] rounded-xl shadow-lg p-1.5 min-w-[160px]">
                       {users.map((u) => (
                         <button
                           key={u.id}
                           type="button"
                           onClick={() => handleQuickComplete(u.id)}
-                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#1F2421] hover:bg-[#F5F2EC] text-left cursor-pointer"
+                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[#1F2421] hover:bg-[#F5F2EC] text-left cursor-pointer"
                         >
                           <span
                             className="w-5 h-5 rounded-full text-[10px] font-bold text-white flex items-center justify-center"
@@ -214,22 +251,46 @@ export function TaskRow({
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleSnooze}
-                title="Reporter de 2 jours"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F6F3EE] text-[#4C554F] hover:bg-[#ECE6DD] transition cursor-pointer disabled:opacity-50"
-              >
-                <FastForward className="w-3.5 h-3.5" />
-                +2j
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setShowPicker(false);
+                    setShowSnoozeMenu((v) => !v);
+                  }}
+                  title="Reporter la tâche"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium bg-[#F6F3EE] text-[#4C554F] hover:bg-[#ECE6DD] active:scale-95 transition cursor-pointer disabled:opacity-50"
+                >
+                  <FastForward className="w-3.5 h-3.5" />
+                  Reporter
+                </button>
+                {showSnoozeMenu && (
+                  <div className="absolute left-0 top-full mt-1 z-20 bg-white border border-[#E5DFD6] rounded-xl shadow-lg p-1.5 min-w-[140px]">
+                    {[
+                      { days: 1, label: 'Demain (+1 j)' },
+                      { days: 2, label: 'Dans 2 jours (+2 j)' },
+                      { days: 3, label: 'Dans 3 jours (+3 j)' },
+                      { days: 7, label: 'Semaine pro (+7 j)' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        onClick={() => handleSnooze(opt.days)}
+                        className="w-full px-2.5 py-2 rounded-lg text-xs font-medium text-[#1F2421] hover:bg-[#F5F2EC] text-left cursor-pointer"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             <button
               type="button"
               onClick={() => onEdit(task)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#646D67] hover:text-[#1F2421] hover:bg-[#F6F3EE] transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-[#646D67] hover:text-[#1F2421] hover:bg-[#F6F3EE] active:scale-95 transition cursor-pointer"
             >
               <Pencil className="w-3.5 h-3.5" />
               Modifier

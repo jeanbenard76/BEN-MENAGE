@@ -88,3 +88,17 @@
 .pulse-soft {
   animation: subtlePulse 2.4s ease-in-out infinite;
 }
+
+@keyframes sheetUp {
+  from {
+    transform: translateY(18px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+.animate-sheet-up {
+  animation: sheetUp 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}

@@ -37,6 +37,7 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
 
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
+  const [showMobileOptions, setShowMobileOptions] = useState(false);
 
   // Optimistic check overrides for instant supermarket responsiveness
   const [optimisticChecked, setOptimisticChecked] = useState<Record<number, boolean>>({});
@@ -281,7 +282,7 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
       </div>
 
       {/* Lists tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
         {lists.map((list) => {
           const active = list.id === effectiveListId;
           return (
@@ -362,17 +363,37 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
         className="bg-white rounded-2xl border border-[#EAE4DC] p-3.5 sm:p-4 shadow-[0_1px_3px_rgba(31,36,33,0.04)]"
       >
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-5 flex items-center gap-2">
             <input
               type="text"
               value={name}
               onChange={(e) => handleNameChange(e.target.value)}
-              placeholder="Ajouter un article (ex. Tomates, Lessive, Lait...)"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6CC] text-sm focus:outline-none focus:border-[#3D7A5E] focus:ring-2 focus:ring-[#3D7A5E]/15"
+              placeholder="Ajouter un article (ex. Tomates, Lait…)"
+              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#DDD6CC] text-sm focus:outline-none focus:border-[#3D7A5E] focus:ring-2 focus:ring-[#3D7A5E]/15"
               required
             />
+            <button
+              type="button"
+              onClick={() => setShowMobileOptions((v) => !v)}
+              className={`sm:hidden shrink-0 px-2.5 h-[42px] rounded-xl border text-sm transition ${
+                showMobileOptions || quantity || manualCategory
+                  ? 'bg-[#EEF5F1] border-[#3D7A5E]'
+                  : 'bg-[#FAF8F5] border-[#DDD6CC]'
+              }`}
+              title="Quantité et rayon"
+            >
+              {CATEGORY_EMOJI[category] || '📦'}
+            </button>
+            <button
+              type="submit"
+              disabled={adding}
+              aria-label="Ajouter l’article"
+              className="sm:hidden shrink-0 w-[42px] h-[42px] rounded-xl bg-[#3D7A5E] active:scale-95 text-white flex items-center justify-center shadow-xs disabled:opacity-50"
+            >
+              <Plus className="w-5 h-5" />
+            </button>
           </div>
-          <div className="sm:col-span-2">
+          <div className={`${showMobileOptions ? 'block' : 'hidden'} sm:block sm:col-span-2`}>
             <input
               type="text"
               value={quantity}
@@ -381,7 +402,7 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
               className="w-full px-3 py-2.5 rounded-xl border border-[#DDD6CC] text-sm focus:outline-none focus:border-[#3D7A5E]"
             />
           </div>
-          <div className="sm:col-span-3">
+          <div className={`${showMobileOptions ? 'block' : 'hidden'} sm:block sm:col-span-3`}>
             <select
               value={category}
               onChange={(e) => {
@@ -397,7 +418,7 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
               ))}
             </select>
           </div>
-          <div className="sm:col-span-2">
+          <div className="hidden sm:block sm:col-span-2">
             <button
               type="submit"
               disabled={adding}
@@ -415,6 +436,23 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
           </p>
         )}
       </form>
+
+      {/* Supermarket progress bar */}
+      {listItems.length > 0 && checkedItems.length > 0 && (
+        <div className="bg-white rounded-xl border border-[#EAE4DC] px-3.5 py-2.5 flex items-center gap-3">
+          <div className="flex-1 h-2 rounded-full bg-[#EFEAE2] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#3D7A5E] transition-all duration-300"
+              style={{
+                width: `${Math.round((checkedItems.length / listItems.length) * 100)}%`,
+              }}
+            />
+          </div>
+          <span className="text-xs font-semibold text-[#2E5F48] shrink-0">
+            {checkedItems.length}/{listItems.length} dans le panier
+          </span>
+        </div>
+      )}
 
       {/* Unchecked items grouped by aisle */}
       {uncheckedItems.length === 0 ? (
