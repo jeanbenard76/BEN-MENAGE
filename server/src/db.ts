@@ -201,6 +201,14 @@ export function initDatabase(): void {
       sort_order INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS menu_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      servings INTEGER NOT NULL DEFAULT 2,
+      day_label TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS home_deadlines (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
@@ -304,6 +312,7 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_shopping_items_list ON shopping_items(list_id);
     CREATE INDEX IF NOT EXISTS idx_shopping_items_stock_checked ON shopping_items(stock_item_id, checked);
     CREATE INDEX IF NOT EXISTS idx_recipe_ingredients_recipe ON recipe_ingredients(recipe_id);
+    CREATE INDEX IF NOT EXISTS idx_menu_entries_recipe ON menu_entries(recipe_id);
     CREATE INDEX IF NOT EXISTS idx_home_deadlines_due ON home_deadlines(due_date);
     CREATE INDEX IF NOT EXISTS idx_checklist_items_cl ON checklist_items(checklist_id);
     CREATE INDEX IF NOT EXISTS idx_email_logs_sent_at ON email_logs(sent_at);
@@ -313,6 +322,7 @@ export function initDatabase(): void {
 
   migrateRecipesColumns();
   migrateStocksColumns();
+  migrateMenuEntries();
   seedInitialData();
   seedRecipesIfEmpty(db);
   seedThermomixRecipesIfEmpty(db);
@@ -642,6 +652,29 @@ function migrateStocksColumns(): void {
     });
     tx();
   }
+}
+
+function migrateMenuEntries(): void {
+  const existingCount = (
+    db.prepare('SELECT COUNT(*) as c FROM menu_entries').get() as { c: number }
+  ).c;
+  if (existingCount > 0) return;
+
+  const legacyRows = db
+    .prepare('SELECT id, menu_servings FROM recipes WHERE in_menu = 1 ORDER BY title ASC')
+    .all() as Array<{ id: number; menu_servings: number }>;
+  if (legacyRows.length === 0) return;
+
+  const nowIso = new Date().toISOString();
+  const insert = db.prepare(
+    'INSERT INTO menu_entries (recipe_id, servings, day_label, created_at) VALUES (?, ?, ?, ?)'
+  );
+  const tx = db.transaction(() => {
+    for (const r of legacyRows) {
+      insert.run(r.id, Math.max(1, r.menu_servings || 2), '', nowIso);
+    }
+  });
+  tx();
 }
 
 function seedInitialData(): void {

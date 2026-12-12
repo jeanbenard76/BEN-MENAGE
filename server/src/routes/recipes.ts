@@ -53,6 +53,32 @@ interface IngredientRow {
   sort_order: number;
 }
 
+export interface MenuEntryRow {
+  id: number;
+  recipe_id: number;
+  servings: number;
+  day_label: string;
+  created_at: string;
+}
+
+function getAllMenuEntries(): MenuEntryRow[] {
+  return db.prepare('SELECT * FROM menu_entries ORDER BY id ASC').all() as MenuEntryRow[];
+}
+
+function syncRecipeInMenuFlags(): void {
+  db.exec(`
+    UPDATE recipes
+    SET in_menu = CASE
+      WHEN EXISTS (SELECT 1 FROM menu_entries me WHERE me.recipe_id = recipes.id) THEN 1
+      ELSE 0
+    END,
+    menu_servings = COALESCE(
+      (SELECT me.servings FROM menu_entries me WHERE me.recipe_id = recipes.id ORDER BY me.id ASC LIMIT 1),
+      menu_servings
+    );
+  `);
+}
+
 function hydrateRecipes(rows: RecipeRow[]) {
   if (rows.length === 0) return [];
   const allIngredients = db
@@ -100,8 +126,100 @@ router.get('/', (_req, res) => {
   const defaultServings = Math.max(1, parseInt(getSetting('default_servings', '2'), 10) || 2);
   res.json({
     recipes: hydrateRecipes(rows),
+    menuEntries: getAllMenuEntries(),
     defaultServings,
   });
+});
+
+const createMenuEntrySchema = z.object({
+  recipe_id: z.number().int().positive(),
+  servings: z.number().int().min(1).max(24).optional(),
+  day_label: z.string().trim().max(40).optional().default(''),
+});
+
+router.post('/menu', (req, res) => {
+  const parsed = createMenuEntrySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides' });
+    return;
+  }
+
+  const d = parsed.data;
+  const recipeExists = db
+    .prepare('SELECT id, base_servings FROM recipes WHERE id = ?')
+    .get(d.recipe_id) as { id: number; base_servings: number } | undefined;
+  if (!recipeExists) {
+    res.status(404).json({ error: 'Recette introuvable' });
+    return;
+  }
+
+  const defaultServings = Math.max(1, parseInt(getSetting('default_servings', '2'), 10) || 2);
+  const servings = d.servings ?? defaultServings;
+  const nowIso = new Date().toISOString();
+
+  let newId = 0;
+  const tx = db.transaction(() => {
+    const info = db
+      .prepare('INSERT INTO menu_entries (recipe_id, servings, day_label, created_at) VALUES (?, ?, ?, ?)')
+      .run(d.recipe_id, servings, d.day_label, nowIso);
+    newId = Number(info.lastInsertRowid);
+    syncRecipeInMenuFlags();
+  });
+  tx();
+
+  const entry = db.prepare('SELECT * FROM menu_entries WHERE id = ?').get(newId) as MenuEntryRow;
+  res.status(201).json({ entry, menuEntries: getAllMenuEntries() });
+});
+
+const updateMenuEntrySchema = z.object({
+  servings: z.number().int().min(1).max(24).optional(),
+  day_label: z.string().trim().max(40).optional(),
+});
+
+router.patch('/menu/:entryId', (req, res) => {
+  const entryId = Number(req.params.entryId);
+  const existing = db.prepare('SELECT * FROM menu_entries WHERE id = ?').get(entryId) as
+    | MenuEntryRow
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Occurrence du menu introuvable' });
+    return;
+  }
+
+  const parsed = updateMenuEntrySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides' });
+    return;
+  }
+
+  const d = parsed.data;
+  const tx = db.transaction(() => {
+    db.prepare('UPDATE menu_entries SET servings = ?, day_label = ? WHERE id = ?').run(
+      d.servings ?? existing.servings,
+      d.day_label !== undefined ? d.day_label : existing.day_label,
+      entryId
+    );
+    syncRecipeInMenuFlags();
+  });
+  tx();
+
+  const entry = db.prepare('SELECT * FROM menu_entries WHERE id = ?').get(entryId) as MenuEntryRow;
+  res.json({ entry, menuEntries: getAllMenuEntries() });
+});
+
+router.delete('/menu/:entryId', (req, res) => {
+  const entryId = Number(req.params.entryId);
+  const tx = db.transaction(() => {
+    const result = db.prepare('DELETE FROM menu_entries WHERE id = ?').run(entryId);
+    syncRecipeInMenuFlags();
+    return result.changes;
+  });
+  const changes = tx();
+  if (changes === 0) {
+    res.status(404).json({ error: 'Occurrence du menu introuvable' });
+    return;
+  }
+  res.json({ ok: true, menuEntries: getAllMenuEntries() });
 });
 
 router.put('/default-servings', (req, res) => {
@@ -247,6 +365,11 @@ router.post('/', (req, res) => {
         idx
       );
     });
+    if (d.in_menu) {
+      db.prepare(
+        'INSERT INTO menu_entries (recipe_id, servings, day_label, created_at) VALUES (?, ?, ?, ?)'
+      ).run(newId, d.menu_servings ?? d.base_servings, '', nowIso);
+    }
   });
   tx();
 
@@ -332,6 +455,31 @@ router.patch('/:id', (req, res) => {
         );
       });
     }
+    if (d.in_menu === false) {
+      db.prepare('DELETE FROM menu_entries WHERE recipe_id = ?').run(id);
+    } else if (d.in_menu === true) {
+      const count = (
+        db.prepare('SELECT COUNT(*) as c FROM menu_entries WHERE recipe_id = ?').get(id) as {
+          c: number;
+        }
+      ).c;
+      if (count === 0) {
+        db.prepare(
+          'INSERT INTO menu_entries (recipe_id, servings, day_label, created_at) VALUES (?, ?, ?, ?)'
+        ).run(id, d.menu_servings ?? existing.menu_servings, '', nowIso);
+      }
+    } else if (d.menu_servings !== undefined) {
+      const entries = db
+        .prepare('SELECT id FROM menu_entries WHERE recipe_id = ? ORDER BY id ASC')
+        .all(id) as Array<{ id: number }>;
+      if (entries.length === 1) {
+        db.prepare('UPDATE menu_entries SET servings = ? WHERE id = ?').run(
+          d.menu_servings,
+          entries[0].id
+        );
+      }
+    }
+    syncRecipeInMenuFlags();
   });
   tx();
 
@@ -379,7 +527,11 @@ router.delete('/:id/share', (req, res) => {
 });
 
 router.post('/clear-menu', (_req, res) => {
-  db.prepare('UPDATE recipes SET in_menu = 0').run();
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM menu_entries').run();
+    db.prepare('UPDATE recipes SET in_menu = 0').run();
+  });
+  tx();
   res.json({ ok: true });
 });
 
@@ -412,6 +564,76 @@ export function mergeShoppingQuantities(existingQty: string, incomingQty: string
   return `${a} + ${b}`;
 }
 
+export function mergeShoppingNotes(existingNote: string, incomingNote: string): string {
+  const ex = existingNote.trim();
+  const inc = incomingNote.trim();
+  if (!inc) return ex;
+  if (!ex) return inc;
+  if (ex === inc) return ex;
+
+  const recipeTags: string[] = [];
+  const plainNotes: string[] = [];
+  const seenRecipe = new Set<string>();
+  const seenPlain = new Set<string>();
+
+  const ingest = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    // Support combined format: "🍽️ Recipe A (2p) · Recipe B (4p) | manual note"
+    if (trimmed.startsWith('🍽️')) {
+      const [recipePart, ...restParts] = trimmed.replace(/^🍽️\s*/, '').split(/\s*\|\s*/);
+      for (const part of (recipePart || '').split(/\s*·\s*/)) {
+        const clean = part.trim();
+        if (!clean) continue;
+        const key = normalizeFr(clean);
+        if (!seenRecipe.has(key)) {
+          seenRecipe.add(key);
+          recipeTags.push(clean);
+        }
+      }
+      for (const plain of restParts) {
+        const clean = plain.trim();
+        if (!clean) continue;
+        const key = normalizeFr(clean);
+        if (!seenPlain.has(key)) {
+          seenPlain.add(key);
+          plainNotes.push(clean);
+        }
+      }
+      return;
+    }
+    if (/^pour\s*:/i.test(trimmed)) {
+      const clean = trimmed.replace(/^pour\s*:\s*/i, '').trim();
+      if (clean) {
+        const key = normalizeFr(clean);
+        if (!seenRecipe.has(key)) {
+          seenRecipe.add(key);
+          recipeTags.push(clean);
+        }
+      }
+      return;
+    }
+    const key = normalizeFr(trimmed);
+    if (!seenPlain.has(key)) {
+      seenPlain.add(key);
+      plainNotes.push(trimmed);
+    }
+  };
+
+  ingest(ex);
+  ingest(inc);
+
+  const chunks: string[] = [];
+  if (recipeTags.length > 0) {
+    chunks.push(`🍽️ ${recipeTags.join(' · ')}`);
+  }
+  if (plainNotes.length > 0) {
+    chunks.push(plainNotes.join(' · '));
+  }
+  const merged = chunks.join(' | ');
+  return merged.length > 600 ? `${merged.slice(0, 597)}…` : merged;
+}
+
 const addToShoppingSchema = z.object({
   list_id: z.number().int().positive().optional(),
   clearMenu: z.boolean().optional().default(false),
@@ -419,9 +641,9 @@ const addToShoppingSchema = z.object({
     .array(
       z.object({
         name: z.string().trim().min(1).max(120),
-        quantity: z.string().trim().max(50).optional().default(''),
+        quantity: z.string().trim().max(80).optional().default(''),
         category: z.string().trim().max(60).optional().default('Épicerie salée'),
-        note: z.string().trim().max(200).optional().default(''),
+        note: z.string().trim().max(600).optional().default(''),
       })
     )
     .min(1, 'Sélectionne au moins un ingrédient'),
@@ -477,12 +699,7 @@ router.post('/add-to-shopping', (req, res) => {
       const existing = existingMap.get(key);
       if (existing) {
         const mergedQty = mergeShoppingQuantities(existing.quantity, item.quantity);
-        const mergedNote =
-          item.note && !existing.note.includes(item.note)
-            ? existing.note
-              ? `${existing.note}, ${item.note}`
-              : item.note
-            : existing.note;
+        const mergedNote = mergeShoppingNotes(existing.note, item.note);
         updateItem.run(mergedQty, mergedNote, existing.id);
         existing.quantity = mergedQty;
         existing.note = mergedNote;
@@ -507,6 +724,7 @@ router.post('/add-to-shopping', (req, res) => {
     }
 
     if (clearMenu) {
+      db.prepare('DELETE FROM menu_entries').run();
       db.prepare('UPDATE recipes SET in_menu = 0').run();
     }
   });

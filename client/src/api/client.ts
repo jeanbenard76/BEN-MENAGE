@@ -16,6 +16,7 @@ import type {
   HomeDeadline,
   HomeNote,
   ImportedRecipePreview,
+  MenuEntry,
   Recipe,
   RecipeIngredient,
   ReminderCandidate,
@@ -233,7 +234,22 @@ export const api = {
     ),
 
   // Recipes
-  getRecipes: () => request<{ recipes: Recipe[]; defaultServings: number }>('/api/recipes'),
+  getRecipes: () =>
+    request<{ recipes: Recipe[]; menuEntries: MenuEntry[]; defaultServings: number }>('/api/recipes'),
+  addMenuEntry: (payload: { recipe_id: number; servings?: number; day_label?: string }) =>
+    request<{ entry: MenuEntry; menuEntries: MenuEntry[] }>('/api/recipes/menu', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuEntry: (entryId: number, payload: { servings?: number; day_label?: string }) =>
+    request<{ entry: MenuEntry; menuEntries: MenuEntry[] }>(`/api/recipes/menu/${entryId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuEntry: (entryId: number) =>
+    request<{ ok: boolean; menuEntries: MenuEntry[] }>(`/api/recipes/menu/${entryId}`, {
+      method: 'DELETE',
+    }),
   setDefaultServings: (servings: number) =>
     request<{ defaultServings: number }>('/api/recipes/default-servings', {
       method: 'PUT',

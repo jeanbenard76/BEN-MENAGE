@@ -77,9 +77,9 @@ router.delete('/lists/:id', (req, res) => {
 const createItemSchema = z.object({
   list_id: z.number().int().positive(),
   name: z.string().trim().min(1, 'Nom de l’article requis').max(120),
-  quantity: z.string().trim().max(40).optional().default(''),
+  quantity: z.string().trim().max(80).optional().default(''),
   category: z.string().trim().max(50).optional().default('Épicerie salée'),
-  note: z.string().trim().max(200).optional().default(''),
+  note: z.string().trim().max(600).optional().default(''),
   stock_item_id: z.number().int().positive().nullable().optional(),
 });
 
@@ -127,9 +127,9 @@ router.post('/items', (req, res) => {
 
 const updateItemSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
-  quantity: z.string().trim().max(40).optional(),
+  quantity: z.string().trim().max(80).optional(),
   category: z.string().trim().max(50).optional(),
-  note: z.string().trim().max(200).optional(),
+  note: z.string().trim().max(600).optional(),
   checked: z.boolean().optional(),
 });
 

@@ -1,7 +1,9 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
   Check,
+  ChefHat,
   Copy,
+  LayoutGrid,
   Link2,
   Pencil,
   Plus,
@@ -18,6 +20,7 @@ import {
   guessShoppingCategory,
   SHOPPING_CATEGORIES,
 } from '../utils/categories';
+import { parseShoppingRecipeTags, type ParsedRecipeTag } from '../utils/recipes';
 import { copyTextSafe, useWakeLock } from '../utils/ui';
 
 interface ShoppingPageProps {
@@ -38,6 +41,7 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [showMobileOptions, setShowMobileOptions] = useState(false);
+  const [groupMode, setGroupMode] = useState<'aisle' | 'recipe'>('aisle');
 
   // Optimistic check overrides for instant supermarket responsiveness
   const [optimisticChecked, setOptimisticChecked] = useState<Record<number, boolean>>({});
@@ -68,6 +72,15 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
   const uncheckedItems = useMemo(() => listItems.filter((i) => !i.checked), [listItems]);
   const checkedItems = useMemo(() => listItems.filter((i) => i.checked), [listItems]);
 
+  // Parse recipe tags for all items in the active list
+  const parsedNotesByItemId = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof parseShoppingRecipeTags>>();
+    for (const item of listItems) {
+      map.set(item.id, parseShoppingRecipeTags(item.note));
+    }
+    return map;
+  }, [listItems]);
+
   // Group unchecked items by supermarket aisle
   const groupedUnchecked = useMemo(() => {
     const map = new Map<string, ShoppingItem[]>();
@@ -84,6 +97,72 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
       return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
     });
   }, [uncheckedItems]);
+
+  // Group unchecked items by recipe (an item used by 2 recipes appears in each recipe's card with its sub-quantity)
+  const groupedByRecipe = useMemo(() => {
+    type RecipeRow = {
+      item: ShoppingItem;
+      matchingTags: ParsedRecipeTag[];
+      plainNotes: string[];
+      otherRecipesCount: number;
+    };
+    const groups = new Map<string, RecipeRow[]>();
+    const otherRows: RecipeRow[] = [];
+
+    for (const item of uncheckedItems) {
+      const parsed = parsedNotesByItemId.get(item.id) || { recipeTags: [], plainNotes: [] };
+      if (parsed.recipeTags.length === 0) {
+        otherRows.push({
+          item,
+          matchingTags: [],
+          plainNotes: parsed.plainNotes,
+          otherRecipesCount: 0,
+        });
+        continue;
+      }
+
+      // Group tags on this item by recipeName (e.g. same recipe planned for 2p and 4p)
+      const byRecipe = new Map<string, ParsedRecipeTag[]>();
+      for (const tag of parsed.recipeTags) {
+        const key = tag.recipeName || 'Recette';
+        const arr = byRecipe.get(key) || [];
+        arr.push(tag);
+        byRecipe.set(key, arr);
+      }
+
+      const distinctCount = byRecipe.size;
+      for (const [recipeName, tags] of byRecipe.entries()) {
+        const arr = groups.get(recipeName) || [];
+        arr.push({
+          item,
+          matchingTags: tags,
+          plainNotes: parsed.plainNotes,
+          otherRecipesCount: Math.max(0, distinctCount - 1),
+        });
+        groups.set(recipeName, arr);
+      }
+    }
+
+    const sorted: Array<{ key: string; title: string; isOther: boolean; rows: RecipeRow[] }> =
+      Array.from(groups.entries())
+        .sort(([a], [b]) => a.localeCompare(b, 'fr'))
+        .map(([title, rows]) => ({ key: `recipe:${title}`, title, isOther: false, rows }));
+
+    if (otherRows.length > 0) {
+      sorted.push({
+        key: '__other__',
+        title: 'Autres articles',
+        isOther: true,
+        rows: otherRows,
+      });
+    }
+    return sorted;
+  }, [uncheckedItems, parsedNotesByItemId]);
+
+  const recipeGroupCount = useMemo(
+    () => groupedByRecipe.filter((g) => !g.isOther).length,
+    [groupedByRecipe]
+  );
 
   function handleNameChange(val: string) {
     setName(val);
@@ -231,10 +310,29 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
       return;
     }
     const lines: string[] = [`Courses — ${activeList?.name || 'Liste'}`];
-    for (const [cat, catItems] of groupedUnchecked) {
-      lines.push(`\n${CATEGORY_EMOJI[cat] || '•'} ${cat}`);
-      for (const it of catItems) {
-        lines.push(`- ${it.name}${it.quantity ? ` (${it.quantity})` : ''}`);
+    if (groupMode === 'recipe' && recipeGroupCount > 0) {
+      for (const group of groupedByRecipe) {
+        lines.push(`\n${group.isOther ? '🛒' : '🍽️'} ${group.title}`);
+        for (const row of group.rows) {
+          const sub = row.matchingTags
+            .map((t) => t.detail)
+            .filter(Boolean)
+            .join(' + ');
+          const qtyTxt = sub || row.item.quantity;
+          lines.push(`- ${row.item.name}${qtyTxt ? ` (${qtyTxt})` : ''}`);
+        }
+      }
+    } else {
+      for (const [cat, catItems] of groupedUnchecked) {
+        lines.push(`\n${CATEGORY_EMOJI[cat] || '•'} ${cat}`);
+        for (const it of catItems) {
+          const parsed = parsedNotesByItemId.get(it.id);
+          const recipeSuffix =
+            parsed && parsed.recipeTags.length > 0
+              ? ` — ${parsed.recipeTags.map((t) => t.raw).join(' · ')}`
+              : '';
+          lines.push(`- ${it.name}${it.quantity ? ` (${it.quantity})` : ''}${recipeSuffix}`);
+        }
       }
     }
     const ok = await copyTextSafe(lines.join('\n'));
@@ -454,7 +552,44 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
         </div>
       )}
 
-      {/* Unchecked items grouped by aisle */}
+      {/* View switcher: Par rayon vs Par recette */}
+      {uncheckedItems.length > 0 && recipeGroupCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center p-1 rounded-xl bg-white border border-[#EAE4DC] shadow-[0_1px_2px_rgba(31,36,33,0.03)]">
+            <button
+              type="button"
+              onClick={() => setGroupMode('aisle')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                groupMode === 'aisle'
+                  ? 'bg-[#1F2421] text-white'
+                  : 'text-[#5D6660] hover:text-[#1F2421]'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              Par rayon
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupMode('recipe')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                groupMode === 'recipe'
+                  ? 'bg-[#3D7A5E] text-white'
+                  : 'text-[#5D6660] hover:text-[#1F2421]'
+              }`}
+            >
+              <ChefHat className="w-3.5 h-3.5" />
+              Par recette ({recipeGroupCount})
+            </button>
+          </div>
+          <span className="text-[11px] text-[#6B746E]">
+            {groupMode === 'recipe'
+              ? 'Chaque plat affiche ses propres ingrédients et quantités'
+              : 'Les badges verts indiquent pour quelle(s) recette(s) sert chaque aliment'}
+          </span>
+        </div>
+      )}
+
+      {/* Unchecked items grouped by aisle or by recipe */}
       {uncheckedItems.length === 0 ? (
         <div className="bg-white rounded-2xl border border-[#EAE4DC] py-12 px-6 text-center">
           <ShoppingBag className="w-10 h-10 text-[#3D7A5E] mx-auto mb-2 opacity-75" />
@@ -464,6 +599,168 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
           <p className="text-xs text-[#6B746E] mt-1">
             Ajoute un article ci-dessus ou envoie un produit depuis l’onglet Stocks &amp; Essentiels.
           </p>
+        </div>
+      ) : groupMode === 'recipe' && recipeGroupCount > 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {groupedByRecipe.map((group) => (
+            <div
+              key={group.key}
+              className={`bg-white rounded-2xl border overflow-hidden shadow-[0_1px_2px_rgba(31,36,33,0.03)] ${
+                group.isOther ? 'border-[#EAE4DC]' : 'border-[#CFE4D8]'
+              }`}
+            >
+              <div
+                className={`px-4 py-2.5 border-b flex items-center justify-between ${
+                  group.isOther
+                    ? 'bg-[#FAF8F5] border-[#F1ECE5]'
+                    : 'bg-[#EEF5F1] border-[#DCECE3]'
+                }`}
+              >
+                <span className="text-xs font-bold text-[#1F2421] flex items-center gap-1.5 min-w-0">
+                  <span>{group.isOther ? '🛒' : '🍽️'}</span>
+                  <span className="truncate">{group.title}</span>
+                </span>
+                <span className="text-[11px] font-semibold text-[#2E5F48] shrink-0 ml-2">
+                  {group.rows.length} ingr.
+                </span>
+              </div>
+
+              <div className="divide-y divide-[#F4F0EA]">
+                {group.rows.map(({ item, matchingTags, plainNotes, otherRecipesCount }) =>
+                  editingItemId === item.id ? (
+                    <form
+                      key={`${group.key}-${item.id}`}
+                      onSubmit={(e) => void saveEditItem(e, item.id)}
+                      className="px-4 py-3 bg-[#FAF8F5] space-y-2"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          placeholder="Article"
+                          className="px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm"
+                          required
+                        />
+                        <input
+                          type="text"
+                          value={editQty}
+                          onChange={(e) => setEditQty(e.target.value)}
+                          placeholder="Quantité (ex. 2 packs)"
+                          className="px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm"
+                        />
+                        <select
+                          value={editCat}
+                          onChange={(e) => setEditCat(e.target.value)}
+                          className="px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm"
+                        >
+                          {SHOPPING_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={editNote}
+                          onChange={(e) => setEditNote(e.target.value)}
+                          placeholder="Note (marque, bio…)"
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 rounded-lg bg-[#3D7A5E] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Enregistrer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingItemId(null)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#DDD6CC] text-xs text-[#5D6660] cursor-pointer"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div
+                      key={`${group.key}-${item.id}`}
+                      className="px-4 py-3 flex items-center justify-between gap-2 hover:bg-[#FCFAF7] transition"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void handleToggle(item)}
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span className="w-6 h-6 rounded-lg border-2 border-[#C8C0B4] hover:border-[#3D7A5E] flex items-center justify-center shrink-0 transition" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-sm font-medium text-[#1F2421]">{item.name}</span>
+                            {item.quantity && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#F2EDE6] text-[#4C554F] text-xs font-semibold">
+                                {otherRecipesCount > 0 ? `Total : ${item.quantity}` : item.quantity}
+                              </span>
+                            )}
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#FAF8F5] border border-[#EFEAE2] text-[#6B746E]">
+                              {CATEGORY_EMOJI[item.category] || '📦'} {item.category}
+                            </span>
+                          </div>
+                          {matchingTags.some((t) => t.detail) && (
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {matchingTags.map((t, idx) =>
+                                t.detail ? (
+                                  <span
+                                    key={idx}
+                                    className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EEF5F1] border border-[#CFE4D8] text-[#24533E] text-[11px] font-semibold"
+                                  >
+                                    {t.detail}
+                                  </span>
+                                ) : null
+                              )}
+                              {otherRecipesCount > 0 && (
+                                <span className="text-[10px] text-[#7A837D]">
+                                  + {otherRecipesCount} autre{otherRecipesCount > 1 ? 's' : ''} plat
+                                  {otherRecipesCount > 1 ? 's' : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {plainNotes.length > 0 && (
+                            <p className="text-[11px] text-[#7A837D] mt-0.5">
+                              {plainNotes.join(' · ')}
+                            </p>
+                          )}
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditItem(item)}
+                          aria-label={`Modifier ${item.name}`}
+                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
+                          title="Modifier"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteItem(item)}
+                          aria-label={`Supprimer ${item.name}`}
+                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
+                          title="Supprimer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -483,8 +780,12 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
               </div>
 
               <div className="divide-y divide-[#F4F0EA]">
-                {catItems.map((item) =>
-                  editingItemId === item.id ? (
+                {catItems.map((item) => {
+                  const parsedNote = parsedNotesByItemId.get(item.id) || {
+                    recipeTags: [],
+                    plainNotes: [],
+                  };
+                  return editingItemId === item.id ? (
                     <form
                       key={item.id}
                       onSubmit={(e) => void saveEditItem(e, item.id)}
@@ -570,8 +871,26 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
                               </span>
                             )}
                           </div>
-                          {item.note && (
-                            <p className="text-[11px] text-[#7A837D] mt-0.5">{item.note}</p>
+                          {parsedNote.recipeTags.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {parsedNote.recipeTags.map((tag, idx) => (
+                                <span
+                                  key={idx}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF5F1] border border-[#CFE4D8] text-[#24533E] text-[11px] font-medium"
+                                >
+                                  <span>🍽️</span>
+                                  <span className="font-semibold">{tag.recipeName}</span>
+                                  {tag.detail && (
+                                    <span className="text-[#4B7561]">({tag.detail})</span>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {parsedNote.plainNotes.length > 0 && (
+                            <p className="text-[11px] text-[#7A837D] mt-0.5">
+                              {parsedNote.plainNotes.join(' · ')}
+                            </p>
                           )}
                         </div>
                       </button>
@@ -597,8 +916,8 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
                         </button>
                       </div>
                     </div>
-                  )
-                )}
+                  );
+                })}
               </div>
             </div>
           ))}

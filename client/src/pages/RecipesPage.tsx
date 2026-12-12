@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { Recipe, RecipeIngredient, ShoppingList, StockItem } from '../types';
+import type { MenuEntry, Recipe, RecipeIngredient, ShoppingList, StockItem } from '../types';
 import { CATEGORY_EMOJI } from '../utils/categories';
 import {
   formatScaledQuantity,
@@ -26,13 +26,16 @@ import {
   scaleAmount,
 } from '../utils/recipes';
 import { RecipeModal } from '../components/RecipeModal';
-import { RecipeShoppingModal } from '../components/RecipeShoppingModal';
+import { RecipeShoppingModal, type ShoppingRecipeEntry } from '../components/RecipeShoppingModal';
 import { ThermomixStepText } from '../components/ThermomixStepText';
 import { copyTextSafe, getLocalTodayDateStr, useModalBehavior, useWakeLock } from '../utils/ui';
 import { ThermomixHubModal } from '../components/ThermomixHubModal';
 
+const MENU_DAY_OPTIONS = ['', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'] as const;
+
 interface RecipesPageProps {
   recipes: Recipe[];
+  menuEntries: MenuEntry[];
   defaultServings: number;
   shoppingLists: ShoppingList[];
   stocks: StockItem[];
@@ -45,6 +48,7 @@ interface RecipesPageProps {
 
 export function RecipesPage({
   recipes,
+  menuEntries,
   defaultServings,
   shoppingLists,
   stocks,
@@ -86,13 +90,33 @@ export function RecipesPage({
   const [thermomixHubOpen, setThermomixHubOpen] = useState(false);
 
   // Shopping generator modal state
-  const [shoppingEntries, setShoppingEntries] = useState<Array<{
-    recipe: Recipe;
-    servings: number;
-  }> | null>(null);
+  const [shoppingEntries, setShoppingEntries] = useState<ShoppingRecipeEntry[] | null>(null);
   const [shoppingFromMenu, setShoppingFromMenu] = useState(false);
 
-  const menuRecipes = useMemo(() => recipes.filter((r) => r.in_menu), [recipes]);
+  const recipeById = useMemo(() => {
+    const map = new Map<number, Recipe>();
+    for (const r of recipes) map.set(r.id, r);
+    return map;
+  }, [recipes]);
+
+  const resolvedMenuEntries = useMemo(() => {
+    const out: Array<{ entry: MenuEntry; recipe: Recipe }> = [];
+    for (const entry of menuEntries) {
+      const recipe = recipeById.get(entry.recipe_id);
+      if (recipe) out.push({ entry, recipe });
+    }
+    return out;
+  }, [menuEntries, recipeById]);
+
+  const menuByRecipeId = useMemo(() => {
+    const map = new Map<number, MenuEntry[]>();
+    for (const entry of menuEntries) {
+      const list = map.get(entry.recipe_id) || [];
+      list.push(entry);
+      map.set(entry.recipe_id, list);
+    }
+    return map;
+  }, [menuEntries]);
 
   const filteredRecipes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -115,9 +139,10 @@ export function RecipesPage({
     });
   }, [recipes, search, categoryFilter]);
 
-  function openDetail(recipe: Recipe) {
+  function openDetail(recipe: Recipe, initialServings?: number) {
     setViewingRecipeId(recipe.id);
-    setViewServings(recipe.in_menu ? recipe.menu_servings : defaultServings);
+    const firstMenu = menuByRecipeId.get(recipe.id)?.[0];
+    setViewServings(initialServings ?? firstMenu?.servings ?? defaultServings);
     setShareUrl(
       recipe.share_token ? `${window.location.origin}/r/${recipe.share_token}` : null
     );
@@ -176,29 +201,35 @@ export function RecipesPage({
     }
   }
 
-  async function handleToggleMenu(recipe: Recipe) {
+  async function handleAddToMenu(recipe: Recipe, servings = defaultServings, dayLabel = '') {
     try {
-      const nextInMenu = !recipe.in_menu;
-      await api.updateRecipe(recipe.id, {
-        in_menu: nextInMenu,
-        menu_servings: nextInMenu ? defaultServings : recipe.menu_servings,
-      });
+      await api.addMenuEntry({ recipe_id: recipe.id, servings, day_label: dayLabel });
       await onRefresh();
-      onToast(
-        nextInMenu
-          ? `« ${recipe.title} » ajoutée au menu (${defaultServings} pers.)`
-          : `« ${recipe.title} » retirée du menu`
-      );
+      onToast(`« ${recipe.title} » ajoutée au menu (${servings} pers.)`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur');
     }
   }
 
-  async function handleUpdateMenuServings(recipe: Recipe, delta: number) {
-    const next = Math.min(20, Math.max(1, recipe.menu_servings + delta));
+  async function handleUpdateMenuEntry(
+    entry: MenuEntry,
+    patch: { servings?: number; day_label?: string }
+  ) {
     try {
-      await api.updateRecipe(recipe.id, { menu_servings: next });
+      await api.updateMenuEntry(entry.id, patch);
       await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur');
+    }
+  }
+
+  async function handleRemoveMenuEntry(entryId: number, recipeTitle?: string) {
+    try {
+      await api.deleteMenuEntry(entryId);
+      await onRefresh();
+      if (recipeTitle) {
+        onToast(`Une occurrence de « ${recipeTitle} » retirée du menu.`);
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur');
     }
@@ -317,7 +348,7 @@ export function RecipesPage({
       </div>
 
       {/* Active Weekly Menu selection banner */}
-      {menuRecipes.length > 0 && (
+      {resolvedMenuEntries.length > 0 && (
         <div className="bg-[#EEF5F1] border border-[#C6DFD1] rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -326,11 +357,11 @@ export function RecipesPage({
               </div>
               <div>
                 <h2 className="font-serif-display text-base font-bold text-[#1F2421]">
-                  Mon menu sélectionné ({menuRecipes.length} recette
-                  {menuRecipes.length > 1 ? 's' : ''})
+                  Mon menu sélectionné ({resolvedMenuEntries.length} repas)
                 </h2>
                 <p className="text-xs text-[#3C5B4B]">
-                  Les quantités de tous les plats seront additionnées et triées par rayon
+                  Tu peux planifier la même recette plusieurs fois (ex. 2 p. puis 4 p.) · les
+                  quantités seront additionnées et détaillées par plat
                 </p>
               </div>
             </div>
@@ -349,7 +380,12 @@ export function RecipesPage({
                 onClick={() => {
                   setShoppingFromMenu(true);
                   setShoppingEntries(
-                    menuRecipes.map((r) => ({ recipe: r, servings: r.menu_servings }))
+                    resolvedMenuEntries.map(({ entry, recipe }) => ({
+                      entryKey: entry.id,
+                      recipe,
+                      servings: entry.servings,
+                      dayLabel: entry.day_label || undefined,
+                    }))
                   );
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F2421] hover:bg-[#3D7A5E] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer"
@@ -361,42 +397,75 @@ export function RecipesPage({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {menuRecipes.map((r) => (
+            {resolvedMenuEntries.map(({ entry, recipe }) => (
               <div
-                key={r.id}
-                className="inline-flex items-center gap-2 bg-white border border-[#D4E6DC] rounded-xl px-3 py-1.5 text-xs"
+                key={entry.id}
+                className="inline-flex flex-wrap items-center gap-1.5 bg-white border border-[#D4E6DC] rounded-xl px-2.5 py-1.5 text-xs"
               >
+                <select
+                  value={entry.day_label}
+                  onChange={(e) =>
+                    void handleUpdateMenuEntry(entry, { day_label: e.target.value })
+                  }
+                  aria-label={`Jour pour ${recipe.title}`}
+                  title="Jour (optionnel)"
+                  className="text-[11px] font-semibold text-[#2E5F48] bg-[#EEF5F1] border border-[#CFE4D8] rounded-lg px-1.5 py-0.5 cursor-pointer focus:outline-none"
+                >
+                  {MENU_DAY_OPTIONS.map((d) => (
+                    <option key={d || 'none'} value={d}>
+                      {d || 'Jour'}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
-                  onClick={() => openDetail(r)}
+                  onClick={() => openDetail(recipe, entry.servings)}
                   className="font-semibold text-[#1F2421] hover:text-[#3D7A5E] cursor-pointer"
                 >
-                  {r.emoji} {r.title}
+                  {recipe.emoji} {recipe.title}
                 </button>
                 <span className="inline-flex items-center gap-1 bg-[#FAF8F5] border border-[#EAE4DC] rounded-lg px-1.5 py-0.5">
                   <button
                     type="button"
-                    onClick={() => handleUpdateMenuServings(r, -1)}
+                    onClick={() =>
+                      void handleUpdateMenuEntry(entry, {
+                        servings: Math.max(1, entry.servings - 1),
+                      })
+                    }
                     className="text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
+                    title="Moins de personnes"
                   >
                     <Minus className="w-3 h-3" />
                   </button>
-                  <span className="font-bold text-[#1F2421] min-w-[36px] text-center">
-                    {r.menu_servings} p.
+                  <span className="font-bold text-[#1F2421] min-w-[34px] text-center">
+                    {entry.servings} p.
                   </span>
                   <button
                     type="button"
-                    onClick={() => handleUpdateMenuServings(r, 1)}
+                    onClick={() =>
+                      void handleUpdateMenuEntry(entry, {
+                        servings: Math.min(24, entry.servings + 1),
+                      })
+                    }
                     className="text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
+                    title="Plus de personnes"
                   >
                     <Plus className="w-3 h-3" />
                   </button>
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleToggleMenu(r)}
+                  onClick={() => void handleAddToMenu(recipe, defaultServings)}
+                  className="px-1.5 py-0.5 rounded-md bg-[#FAF8F5] border border-[#E5DFD6] text-[10px] font-bold text-[#2E5F48] hover:bg-[#EEF5F1] hover:border-[#3D7A5E] transition cursor-pointer"
+                  title="Planifier cette même recette une autre fois (ex. pour un autre nombre de personnes)"
+                >
+                  +1×
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveMenuEntry(entry.id, recipe.title)}
                   className="text-[#8A938D] hover:text-[#B93838] cursor-pointer"
-                  title="Retirer du menu"
+                  title="Retirer cette occurrence du menu"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -461,12 +530,18 @@ export function RecipesPage({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredRecipes.map((recipe) => {
             const totalMin = recipe.prep_minutes + recipe.cook_minutes;
-            const displayServings = recipe.in_menu ? recipe.menu_servings : defaultServings;
+            const entriesForRecipe = menuByRecipeId.get(recipe.id) || [];
+            const inMenu = entriesForRecipe.length > 0;
+            const displayServings = entriesForRecipe[0]?.servings ?? defaultServings;
+            const menuSummaryLabel =
+              entriesForRecipe.length === 1
+                ? `${entriesForRecipe[0].servings} p.`
+                : `${entriesForRecipe.length}× : ${entriesForRecipe.map((e) => `${e.servings}p`).join(' + ')}`;
             return (
               <div
                 key={recipe.id}
                 className={`bg-white rounded-2xl border transition flex flex-col justify-between overflow-hidden ${
-                  recipe.in_menu
+                  inMenu
                     ? 'border-[#3D7A5E] ring-1 ring-[#3D7A5E]/20 shadow-sm'
                     : 'border-[#EAE4DC] hover:border-[#CFC7BB]'
                 }`}
@@ -564,27 +639,43 @@ export function RecipesPage({
 
                 {/* Card actions */}
                 <div className="px-4 py-3 bg-[#FAF8F5]/80 border-t border-[#F1ECE5] flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleMenu(recipe)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                      recipe.in_menu
-                        ? 'bg-[#3D7A5E] text-white'
-                        : 'bg-white border border-[#DDD6CC] text-[#1F2421] hover:border-[#3D7A5E]'
-                    }`}
-                  >
-                    {recipe.in_menu ? (
+                  <div className="flex items-center gap-1 min-w-0">
+                    {inMenu ? (
                       <>
-                        <Check className="w-3.5 h-3.5" />
-                        Au menu ({recipe.menu_servings} p.)
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleRemoveMenuEntry(
+                              entriesForRecipe[entriesForRecipe.length - 1].id,
+                              recipe.title
+                            )
+                          }
+                          title="Retirer la dernière occurrence du menu"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[#3D7A5E] hover:bg-[#2E5F48] text-white transition cursor-pointer truncate"
+                        >
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">Au menu ({menuSummaryLabel})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleAddToMenu(recipe, defaultServings)}
+                          title="Ajouter une nouvelle fois au menu (pour un autre nombre de personnes)"
+                          className="shrink-0 inline-flex items-center px-2 py-1.5 rounded-xl text-xs font-bold bg-white border border-[#3D7A5E]/50 text-[#2E5F48] hover:bg-[#EEF5F1] transition cursor-pointer"
+                        >
+                          +1×
+                        </button>
                       </>
                     ) : (
-                      <>
+                      <button
+                        type="button"
+                        onClick={() => void handleAddToMenu(recipe, defaultServings)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-[#DDD6CC] text-[#1F2421] hover:border-[#3D7A5E] transition cursor-pointer"
+                      >
                         <Plus className="w-3.5 h-3.5" />
                         Au menu
-                      </>
+                      </button>
                     )}
-                  </button>
+                  </div>
 
                   <div className="flex items-center gap-1">
                     <button
@@ -931,13 +1022,24 @@ export function RecipesPage({
 
             {/* Footer */}
             <div className="px-5 py-4 border-t border-[#F1ECE5] bg-[#FAF8F5]/70 flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => handleToggleMenu(viewingRecipe)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold border border-[#DDD6CC] bg-white text-[#1F2421] hover:border-[#3D7A5E] cursor-pointer"
-              >
-                {viewingRecipe.in_menu ? 'Retirer du menu' : '+ Ajouter au menu'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleAddToMenu(viewingRecipe, viewServings)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border border-[#DDD6CC] bg-white text-[#1F2421] hover:border-[#3D7A5E] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#3D7A5E]" />
+                  Ajouter au menu ({viewServings} pers.)
+                </button>
+                {(menuByRecipeId.get(viewingRecipe.id)?.length || 0) > 0 && (
+                  <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#EEF5F1] text-[#2E5F48]">
+                    Déjà au menu :{' '}
+                    {(menuByRecipeId.get(viewingRecipe.id) || [])
+                      .map((e) => (e.day_label ? `${e.day_label} ${e.servings}p` : `${e.servings}p`))
+                      .join(', ')}
+                  </span>
+                )}
+              </div>
 
               <button
                 type="button"

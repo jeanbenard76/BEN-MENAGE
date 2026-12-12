@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from './api/client';
 import type {
   HomeBookData,
+  MenuEntry,
   NavTab,
   Recipe,
   Room,
@@ -96,6 +97,7 @@ export default function App() {
   const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>([]);
   const [stocks, setStocks] = useState<StockItem[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [menuEntries, setMenuEntries] = useState<MenuEntry[]>([]);
   const [defaultServings, setDefaultServings] = useState<number>(2);
   const [homeBook, setHomeBook] = useState<HomeBookData>({
     deadlines: [],
@@ -160,6 +162,7 @@ export default function App() {
   const refreshRecipes = useCallback(async () => {
     const [recipesRes, shoppingRes] = await Promise.all([api.getRecipes(), api.getShopping()]);
     setRecipes(recipesRes.recipes);
+    setMenuEntries(recipesRes.menuEntries || []);
     setDefaultServings(recipesRes.defaultServings);
     setShoppingLists(shoppingRes.lists);
     setShoppingItems(shoppingRes.items);
@@ -207,6 +210,7 @@ export default function App() {
       setShoppingItems(shoppingRes.items);
       setStocks(stocksRes.items);
       setRecipes(recipesRes.recipes);
+      setMenuEntries(recipesRes.menuEntries || []);
       setDefaultServings(recipesRes.defaultServings);
       setHomeBook(homeBookRes);
       setLoadError(null);
@@ -451,7 +455,7 @@ export default function App() {
   }
 
   const overdueCount = summary?.overdueCount ?? 0;
-  const menuCount = recipes.filter((r) => r.in_menu).length;
+  const menuCount = menuEntries.length;
   const shoppingCount = summary?.uncheckedShopping ?? 0;
   const lowStockCount = summary?.lowStockCount ?? 0;
   const upcomingDeadlinesCount = summary?.upcomingDeadlinesCount ?? 0;
@@ -546,6 +550,7 @@ export default function App() {
         {activeTab === 'recipes' && (
           <RecipesPage
             recipes={recipes}
+            menuEntries={menuEntries}
             defaultServings={defaultServings}
             shoppingLists={shoppingLists}
             stocks={stocks}

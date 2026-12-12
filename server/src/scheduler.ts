@@ -41,6 +41,7 @@ interface MenuPreviewItem {
   title: string;
   emoji: string;
   menu_servings: number;
+  day_label: string;
   prep_minutes: number;
   cook_minutes: number;
 }
@@ -257,14 +258,14 @@ function collectGlobalSnapshot(): GlobalHouseholdSnapshot {
     `)
     .all() as ShoppingPreviewItem[];
 
-  // Recipes currently in weekly menu
+  // Recipes currently in weekly menu (supports multiple occurrences with different servings)
   const menuRecipes = db
     .prepare(`
-      SELECT title, emoji, menu_servings, prep_minutes, cook_minutes
-      FROM recipes
-      WHERE in_menu = 1
-      ORDER BY title ASC
-      LIMIT 10
+      SELECT r.title, r.emoji, me.servings AS menu_servings, me.day_label, r.prep_minutes, r.cook_minutes
+      FROM menu_entries me
+      JOIN recipes r ON r.id = me.recipe_id
+      ORDER BY me.id ASC
+      LIMIT 12
     `)
     .all() as MenuPreviewItem[];
 
@@ -484,15 +485,19 @@ function buildReminderHtml(params: {
     textLines.push('=== Menu de la semaine ===');
     const rows = snapshot.menuRecipes
       .map((r) => {
-        textLines.push(`- ${r.title} (${r.menu_servings} pers.)`);
-        return `<div style="padding:6px 0;border-bottom:1px solid #F4F0EA;font-size:13px;color:#1F2421;">${escapeHtml(r.emoji)} <strong>${escapeHtml(r.title)}</strong> <span style="color:#7A827C;font-size:12px;">· ${r.menu_servings} pers. · ${r.prep_minutes + r.cook_minutes} min</span></div>`;
+        const dayPrefix = r.day_label ? `[${r.day_label}] ` : '';
+        textLines.push(`- ${dayPrefix}${r.title} (${r.menu_servings} pers.)`);
+        const dayBadge = r.day_label
+          ? `<span style="display:inline-block;margin-right:6px;padding:1px 7px;border-radius:999px;background:#EEF5F1;color:#2C6B4F;font-size:11px;font-weight:700;">${escapeHtml(r.day_label)}</span>`
+          : '';
+        return `<div style="padding:6px 0;border-bottom:1px solid #F4F0EA;font-size:13px;color:#1F2421;">${dayBadge}${escapeHtml(r.emoji)} <strong>${escapeHtml(r.title)}</strong> <span style="color:#7A827C;font-size:12px;">· ${r.menu_servings} pers. · ${r.prep_minutes + r.cook_minutes} min</span></div>`;
       })
       .join('');
     textLines.push('');
     menuHtml = `
       <div style="margin-bottom:20px;padding:15px 16px;background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;">
         <div style="font-size:13px;font-weight:700;color:#1F2421;margin-bottom:6px;">
-          🍽️ Menu prévu (${snapshot.menuRecipes.length} recette${snapshot.menuRecipes.length > 1 ? 's' : ''})
+          🍽️ Menu prévu (${snapshot.menuRecipes.length} repas)
         </div>
         ${rows}
       </div>`;

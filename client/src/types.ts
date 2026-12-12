@@ -271,6 +271,14 @@ export interface RecipeIngredient {
   sort_order?: number;
 }
 
+export interface MenuEntry {
+  id: number;
+  recipe_id: number;
+  servings: number;
+  day_label: string;
+  created_at: string;
+}
+
 export interface Recipe {
   id: number;
   title: string;

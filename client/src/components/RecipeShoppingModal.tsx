@@ -3,11 +3,18 @@ import { Check, Minus, PackageCheck, Plus, ShoppingCart, X } from 'lucide-react'
 import { api } from '../api/client';
 import type { Recipe, ShoppingList, StockItem } from '../types';
 import { CATEGORY_EMOJI } from '../utils/categories';
-import { aggregateRecipesForShopping } from '../utils/recipes';
+import { aggregateRecipesForShopping, formatRecipeShoppingNote } from '../utils/recipes';
 import { useModalBehavior } from '../utils/ui';
 
+export interface ShoppingRecipeEntry {
+  entryKey?: string | number;
+  recipe: Recipe;
+  servings: number;
+  dayLabel?: string;
+}
+
 interface RecipeShoppingModalProps {
-  entries: Array<{ recipe: Recipe; servings: number }>;
+  entries: ShoppingRecipeEntry[];
   shoppingLists: ShoppingList[];
   stocks: StockItem[];
   fromMenu?: boolean;
@@ -53,11 +60,11 @@ export function RecipeShoppingModal({
     setOverrides((prev) => ({ ...prev, [key]: !currentVal }));
   }
 
-  function adjustServings(recipeId: number, delta: number) {
+  function adjustServings(index: number, delta: number) {
     setEntries((prev) =>
-      prev.map((e) =>
-        e.recipe.id === recipeId
-          ? { ...e, servings: Math.min(20, Math.max(1, e.servings + delta)) }
+      prev.map((e, i) =>
+        i === index
+          ? { ...e, servings: Math.min(24, Math.max(1, e.servings + delta)) }
           : e
       )
     );
@@ -82,10 +89,7 @@ export function RecipeShoppingModal({
           name: it.name,
           quantity: it.quantityDisplay,
           category: it.category,
-          note:
-            it.recipes.length === 1
-              ? `Pour : ${it.recipes[0]}`
-              : `Pour ${it.recipes.length} recettes`,
+          note: formatRecipeShoppingNote(it),
         })),
       });
       const parts: string[] = [];
@@ -137,18 +141,25 @@ export function RecipeShoppingModal({
               Recette{entries.length > 1 ? 's' : ''} &amp; nombre de personnes
             </div>
             <div className="space-y-1.5">
-              {entries.map((entry) => (
+              {entries.map((entry, idx) => (
                 <div
-                  key={entry.recipe.id}
+                  key={entry.entryKey ?? `${entry.recipe.id}-${idx}`}
                   className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC]"
                 >
-                  <span className="text-xs font-semibold text-[#1F2421] truncate">
-                    {entry.recipe.emoji} {entry.recipe.title}
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {entry.dayLabel && (
+                      <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-[#EEF5F1] text-[#2E5F48] text-[10px] font-bold">
+                        {entry.dayLabel}
+                      </span>
+                    )}
+                    <span className="text-xs font-semibold text-[#1F2421] truncate">
+                      {entry.recipe.emoji} {entry.recipe.title}
+                    </span>
+                  </div>
                   <div className="inline-flex items-center gap-1.5 shrink-0 bg-white border border-[#DDD6CC] rounded-lg px-1.5 py-0.5">
                     <button
                       type="button"
-                      onClick={() => adjustServings(entry.recipe.id, -1)}
+                      onClick={() => adjustServings(idx, -1)}
                       className="p-0.5 text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
                     >
                       <Minus className="w-3.5 h-3.5" />
@@ -158,7 +169,7 @@ export function RecipeShoppingModal({
                     </span>
                     <button
                       type="button"
-                      onClick={() => adjustServings(entry.recipe.id, 1)}
+                      onClick={() => adjustServings(idx, 1)}
                       className="p-0.5 text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -260,10 +271,23 @@ export function RecipeShoppingModal({
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-[#7A837D] truncate">
-                          {CATEGORY_EMOJI[item.category] || '📦'} {item.category}
-                          {item.recipes.length > 1 ? ` · ${item.recipes.length} recettes` : ''}
-                        </p>
+                        <div className="text-[11px] text-[#7A837D] flex flex-wrap items-center gap-1 mt-0.5">
+                          <span>
+                            {CATEGORY_EMOJI[item.category] || '📦'} {item.category}
+                          </span>
+                          {item.contributions.map((c, cIdx) => {
+                            const meta = [c.dayLabel, `${c.servings}p`].filter(Boolean).join(', ');
+                            const showSub = item.contributions.length > 1 && c.quantityDisplay;
+                            return (
+                              <span
+                                key={cIdx}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#F3EFE8] text-[#3F4842] text-[10px] font-medium"
+                              >
+                                {c.title} ({showSub ? `${meta}: ${c.quantityDisplay}` : meta})
+                              </span>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
                   </button>
