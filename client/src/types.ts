@@ -206,6 +206,9 @@ export interface StockItem {
   room_id: string | null;
   room_name: string | null;
   status: 'ok' | 'low' | 'out';
+  current_quantity: number;
+  min_quantity: number;
+  unit: string;
   default_quantity: string;
   notes: string;
   in_shopping_list: boolean;

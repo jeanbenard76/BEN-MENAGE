@@ -179,12 +179,20 @@ router.patch('/items/:id', (req, res) => {
       id
     );
 
-    // If linked to a stock item and just checked off as bought, automatically restock it!
+    // If linked to a stock item and just checked off as bought, automatically restock & increment quantity!
     if (d.checked === true && existing.stock_item_id) {
-      db.prepare("UPDATE stock_items SET status = 'ok', updated_at = ? WHERE id = ?").run(
-        nowIso,
-        existing.stock_item_id
-      );
+      const stockRow = db
+        .prepare('SELECT current_quantity, min_quantity FROM stock_items WHERE id = ?')
+        .get(existing.stock_item_id) as { current_quantity: number; min_quantity: number } | undefined;
+      const qtyStr = (d.quantity ?? existing.quantity ?? '').trim();
+      const numMatch = qtyStr.match(/^(\d+(?:[.,]\d+)?)/);
+      const boughtQty = numMatch ? Math.max(1, Number(numMatch[1].replace(',', '.'))) : 1;
+      const curQty = stockRow?.current_quantity ?? 0;
+      const minQty = stockRow?.min_quantity ?? 1;
+      const nextQty = Math.max(curQty + boughtQty, minQty + 1);
+      db.prepare(
+        "UPDATE stock_items SET status = 'ok', current_quantity = ?, updated_at = ? WHERE id = ?"
+      ).run(nextQty, nowIso, existing.stock_item_id);
     }
   });
   tx();

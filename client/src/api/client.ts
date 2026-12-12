@@ -177,13 +177,27 @@ export const api = {
     category?: string;
     room_id?: string | null;
     status?: 'ok' | 'low' | 'out';
+    current_quantity?: number;
+    min_quantity?: number;
+    unit?: string;
     default_quantity?: string;
     notes?: string;
   }) => request<{ item: StockItem }>('/api/stocks', { method: 'POST', body: JSON.stringify(payload) }),
   updateStock: (
     id: number,
     payload: Partial<
-      Pick<StockItem, 'name' | 'category' | 'room_id' | 'status' | 'default_quantity' | 'notes'>
+      Pick<
+        StockItem,
+        | 'name'
+        | 'category'
+        | 'room_id'
+        | 'status'
+        | 'current_quantity'
+        | 'min_quantity'
+        | 'unit'
+        | 'default_quantity'
+        | 'notes'
+      >
     >
   ) =>
     request<{ item: StockItem }>(`/api/stocks/${id}`, {

@@ -32,10 +32,19 @@ const stockBodySchema = z.object({
   name: z.string().trim().min(1, 'Nom requis').max(120),
   category: z.string().trim().max(60).optional().default('Entretien & Ménage'),
   room_id: z.string().nullable().optional(),
-  status: z.enum(['ok', 'low', 'out']).optional().default('ok'),
+  status: z.enum(['ok', 'low', 'out']).optional(),
+  current_quantity: z.coerce.number().min(0).max(9999).optional(),
+  min_quantity: z.coerce.number().min(0).max(9999).optional(),
+  unit: z.string().trim().max(30).optional().default(''),
   default_quantity: z.string().trim().max(40).optional().default('1'),
   notes: z.string().trim().max(200).optional().default(''),
 });
+
+function computeStatusFromQty(qty: number, minQty: number): 'ok' | 'low' | 'out' {
+  if (qty <= 0) return 'out';
+  if (qty <= minQty) return 'low';
+  return 'ok';
+}
 
 router.post('/', (req, res) => {
   const parsed = stockBodySchema.safeParse(req.body);
@@ -45,16 +54,32 @@ router.post('/', (req, res) => {
   }
 
   const d = parsed.data;
+  const minQty = d.min_quantity ?? 1;
+  const curQty =
+    d.current_quantity !== undefined
+      ? d.current_quantity
+      : d.status === 'out'
+        ? 0
+        : d.status === 'low'
+          ? minQty
+          : Math.max(2, minQty + 1);
+  const status = d.status ?? computeStatusFromQty(curQty, minQty);
+
   const info = db
     .prepare(`
-      INSERT INTO stock_items (name, category, room_id, status, default_quantity, notes, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO stock_items (
+        name, category, room_id, status, current_quantity, min_quantity, unit, default_quantity, notes, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
       d.name,
       d.category,
       d.room_id ?? null,
-      d.status,
+      status,
+      curQty,
+      minQty,
+      d.unit,
       d.default_quantity,
       d.notes,
       new Date().toISOString()
@@ -75,7 +100,18 @@ router.post('/', (req, res) => {
 router.patch('/:id', (req, res) => {
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT * FROM stock_items WHERE id = ?').get(id) as
-    | Record<string, unknown>
+    | {
+        id: number;
+        name: string;
+        category: string;
+        room_id: string | null;
+        status: 'ok' | 'low' | 'out';
+        current_quantity: number;
+        min_quantity: number;
+        unit: string;
+        default_quantity: string;
+        notes: string;
+      }
     | undefined;
   if (!existing) {
     res.status(404).json({ error: 'Produit introuvable' });
@@ -89,15 +125,36 @@ router.patch('/:id', (req, res) => {
   }
 
   const d = parsed.data;
+  const nextMin = d.min_quantity ?? existing.min_quantity ?? 1;
+  let nextQty = d.current_quantity !== undefined ? d.current_quantity : (existing.current_quantity ?? 1);
+  let nextStatus: 'ok' | 'low' | 'out' = d.status ?? existing.status;
+
+  if (d.current_quantity !== undefined && d.status === undefined) {
+    // Quantity changed -> automatically derive status from threshold
+    nextStatus = computeStatusFromQty(nextQty, nextMin);
+  } else if (d.min_quantity !== undefined && d.status === undefined) {
+    nextStatus = computeStatusFromQty(nextQty, nextMin);
+  } else if (d.status !== undefined && d.current_quantity === undefined) {
+    // Status pill clicked directly -> keep quantity coherent
+    if (d.status === 'out') nextQty = 0;
+    else if (d.status === 'low') nextQty = Math.max(0.5, nextMin);
+    else if (d.status === 'ok' && nextQty <= nextMin) nextQty = nextMin + 1;
+  }
+
   db.prepare(`
     UPDATE stock_items
-    SET name = ?, category = ?, room_id = ?, status = ?, default_quantity = ?, notes = ?, updated_at = ?
+    SET name = ?, category = ?, room_id = ?, status = ?,
+        current_quantity = ?, min_quantity = ?, unit = ?,
+        default_quantity = ?, notes = ?, updated_at = ?
     WHERE id = ?
   `).run(
     d.name ?? existing.name,
     d.category ?? existing.category,
     d.room_id !== undefined ? d.room_id : existing.room_id,
-    d.status ?? existing.status,
+    nextStatus,
+    nextQty,
+    nextMin,
+    d.unit !== undefined ? d.unit : (existing.unit ?? ''),
     d.default_quantity ?? existing.default_quantity,
     d.notes !== undefined ? d.notes : existing.notes,
     new Date().toISOString(),

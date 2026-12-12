@@ -312,6 +312,7 @@ export function initDatabase(): void {
   `);
 
   migrateRecipesColumns();
+  migrateStocksColumns();
   seedInitialData();
   seedRecipesIfEmpty(db);
   seedThermomixRecipesIfEmpty(db);
@@ -601,6 +602,46 @@ function migrateRecipesColumns(): void {
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_recipes_external_id ON recipes(external_id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_recipes_share_token ON recipes(share_token)');
+}
+
+function migrateStocksColumns(): void {
+  const existingCols = new Set(
+    (db.prepare('PRAGMA table_info(stock_items)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  let migratedQty = false;
+  if (!existingCols.has('current_quantity')) {
+    db.exec('ALTER TABLE stock_items ADD COLUMN current_quantity REAL NOT NULL DEFAULT 2');
+    migratedQty = true;
+  }
+  if (!existingCols.has('min_quantity')) {
+    db.exec('ALTER TABLE stock_items ADD COLUMN min_quantity REAL NOT NULL DEFAULT 1');
+  }
+  if (!existingCols.has('unit')) {
+    db.exec("ALTER TABLE stock_items ADD COLUMN unit TEXT NOT NULL DEFAULT ''");
+    // Infer unit & sensible initial stock count for existing rows from default_quantity & status
+    const rows = db
+      .prepare('SELECT id, status, default_quantity FROM stock_items')
+      .all() as Array<{ id: number; status: string; default_quantity: string }>;
+    const upd = db.prepare(
+      'UPDATE stock_items SET current_quantity = ?, min_quantity = ?, unit = ? WHERE id = ?'
+    );
+    const tx = db.transaction(() => {
+      for (const r of rows) {
+        const dq = (r.default_quantity || '').trim();
+        const m = dq.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+        const unit = m ? m[2].trim() : '';
+        const initQty = migratedQty
+          ? r.status === 'out'
+            ? 0
+            : r.status === 'low'
+              ? 1
+              : 2
+          : 2;
+        upd.run(initQty, 1, unit, r.id);
+      }
+    });
+    tx();
+  }
 }
 
 function seedInitialData(): void {
