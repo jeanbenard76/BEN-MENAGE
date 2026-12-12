@@ -1,7 +1,7 @@
 import cron from 'node-cron';
 import nodemailer from 'nodemailer';
 import { db, getAllSettings, setSetting } from './db.js';
-import { diffDays, formatFrenchDate, getLocalTimeParts, getTodayDateStr } from './utils/dates.js';
+import { addDays, diffDays, formatFrenchDate, getLocalTimeParts, getTodayDateStr } from './utils/dates.js';
 
 export interface ReminderCandidate {
   id: number;
@@ -26,6 +26,47 @@ interface StockAlert {
   name: string;
   category: string;
   status: string;
+  current_quantity: number;
+  unit: string;
+}
+
+interface ShoppingPreviewItem {
+  name: string;
+  quantity: string;
+  category: string;
+  list_name: string;
+}
+
+interface MenuPreviewItem {
+  title: string;
+  emoji: string;
+  menu_servings: number;
+  prep_minutes: number;
+  cook_minutes: number;
+}
+
+interface TomorrowTaskItem {
+  title: string;
+  room_name: string;
+  estimated_minutes: number;
+}
+
+interface EnergySnapshot {
+  lastDate: string | null;
+  lastDayKwh: number | null;
+  avg7dKwh: number | null;
+  tempoToday: 'BLUE' | 'WHITE' | 'RED' | null;
+  tempoTomorrow: 'BLUE' | 'WHITE' | 'RED' | null;
+}
+
+interface GlobalHouseholdSnapshot {
+  today: string;
+  globalScore: number;
+  tomorrowTasks: TomorrowTaskItem[];
+  shoppingTotal: number;
+  shoppingItems: ShoppingPreviewItem[];
+  menuRecipes: MenuPreviewItem[];
+  energy: EnergySnapshot | null;
 }
 
 interface RecipientUser {
@@ -74,7 +115,6 @@ export function getDeadlineReminderCandidates(
     let inCooldown = false;
     if (r.last_reminded_at) {
       const daysSince = -diffDays(r.last_reminded_at.slice(0, 10), today);
-      // Remind at most once per 7 days (or every 2 days once overdue/<=3 days)
       const cooldown = daysUntil <= 3 ? 2 : 7;
       if (daysSince < cooldown) inCooldown = true;
     }
@@ -98,7 +138,7 @@ export function getReminderCandidates(ignoreCooldown = false): ReminderCandidate
   const settings = getAllSettings();
   const today = getTodayDateStr();
   const defaultGrace = Math.max(0, parseInt(settings.default_grace_days || '0', 10) || 0);
-  const cooldownDays = Math.max(1, parseInt(settings.reminder_cooldown_days || '2', 10) || 2);
+  const cooldownDays = Math.max(1, parseInt(settings.reminder_cooldown_days || '1', 10) || 1);
 
   const rows = db
     .prepare(`
@@ -169,6 +209,108 @@ export function getReminderCandidates(ignoreCooldown = false): ReminderCandidate
   return candidates;
 }
 
+function collectGlobalSnapshot(): GlobalHouseholdSnapshot {
+  const today = getTodayDateStr();
+  const tomorrow = addDays(today, 1);
+
+  // Global cleanliness score (100% when nothing overdue or due today)
+  const activeTasks = db
+    .prepare('SELECT next_due_at FROM tasks WHERE active = 1')
+    .all() as Array<{ next_due_at: string }>;
+  let overdue = 0;
+  let dueToday = 0;
+  let ok = 0;
+  for (const t of activeTasks) {
+    const d = diffDays(t.next_due_at, today);
+    if (d < 0) overdue++;
+    else if (d === 0) dueToday++;
+    else ok++;
+  }
+  const total = activeTasks.length;
+  const globalScore =
+    total === 0 ? 100 : Math.max(0, Math.round(((ok + dueToday * 0.5) / total) * 100));
+
+  // Tomorrow preview tasks
+  const tomorrowTasks = db
+    .prepare(`
+      SELECT t.title, r.name AS room_name, t.estimated_minutes
+      FROM tasks t
+      JOIN rooms r ON r.id = t.room_id
+      WHERE t.active = 1 AND t.next_due_at = ?
+      ORDER BY r.sort_order ASC, t.title ASC
+      LIMIT 8
+    `)
+    .all(tomorrow) as TomorrowTaskItem[];
+
+  // Pending shopping items
+  const shoppingTotal = (
+    db.prepare('SELECT COUNT(*) as c FROM shopping_items WHERE checked = 0').get() as { c: number }
+  ).c;
+  const shoppingItems = db
+    .prepare(`
+      SELECT i.name, i.quantity, i.category, l.name AS list_name
+      FROM shopping_items i
+      JOIN shopping_lists l ON l.id = i.list_id
+      WHERE i.checked = 0
+      ORDER BY l.sort_order ASC, i.category ASC, i.name ASC
+      LIMIT 12
+    `)
+    .all() as ShoppingPreviewItem[];
+
+  // Recipes currently in weekly menu
+  const menuRecipes = db
+    .prepare(`
+      SELECT title, emoji, menu_servings, prep_minutes, cook_minutes
+      FROM recipes
+      WHERE in_menu = 1
+      ORDER BY title ASC
+      LIMIT 10
+    `)
+    .all() as MenuPreviewItem[];
+
+  // Optional Energy + Tempo snapshot
+  let energy: EnergySnapshot | null = null;
+  try {
+    const lastDaily = db
+      .prepare('SELECT date, kwh FROM energy_daily ORDER BY date DESC LIMIT 7')
+      .all() as Array<{ date: string; kwh: number }>;
+    const tempoTodayRow = db
+      .prepare('SELECT color FROM energy_tempo_days WHERE date = ?')
+      .get(today) as { color: 'BLUE' | 'WHITE' | 'RED' } | undefined;
+    const tempoTomorrowRow = db
+      .prepare('SELECT color FROM energy_tempo_days WHERE date = ?')
+      .get(tomorrow) as { color: 'BLUE' | 'WHITE' | 'RED' } | undefined;
+
+    if (lastDaily.length > 0 || tempoTodayRow || tempoTomorrowRow) {
+      const avg7d =
+        lastDaily.length > 0
+          ? Number(
+              (lastDaily.reduce((acc, r) => acc + r.kwh, 0) / lastDaily.length).toFixed(1)
+            )
+          : null;
+      energy = {
+        lastDate: lastDaily[0]?.date ?? null,
+        lastDayKwh: lastDaily[0] ? Number(lastDaily[0].kwh.toFixed(1)) : null,
+        avg7dKwh: avg7d,
+        tempoToday: tempoTodayRow?.color ?? null,
+        tempoTomorrow: tempoTomorrowRow?.color ?? null,
+      };
+    }
+  } catch {
+    energy = null;
+  }
+
+  return {
+    today,
+    globalScore,
+    tomorrowTasks,
+    shoppingTotal,
+    shoppingItems,
+    menuRecipes,
+    energy,
+  };
+}
+
 export function createTransporter(settings: Record<string, string>) {
   const host = (settings.smtp_host || '').trim();
   const port = parseInt(settings.smtp_port || '587', 10) || 587;
@@ -198,91 +340,214 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function formatStockQty(qty: number, unit: string): string {
+  const n = Number.isInteger(qty) ? String(qty) : String(Number(qty.toFixed(1))).replace('.', ',');
+  return unit ? `${n} ${unit}` : n;
+}
+
+function tempoBadgeHtml(label: string, color: 'BLUE' | 'WHITE' | 'RED'): string {
+  const styles =
+    color === 'RED'
+      ? 'background:#FDECEC;color:#B93838;border:1px solid #F5C2C2;'
+      : color === 'WHITE'
+        ? 'background:#F6F5F3;color:#4C554F;border:1px solid #DDD6CC;'
+        : 'background:#EBF4FF;color:#1E5288;border:1px solid #C2DBF8;';
+  const name = color === 'RED' ? 'ROUGE' : color === 'WHITE' ? 'BLANC' : 'BLEU';
+  return `<span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;${styles}">${escapeHtml(label)} : ${name}</span>`;
+}
+
 function buildReminderHtml(params: {
   householdName: string;
   recipientGreeting: string;
   tasks: ReminderCandidate[];
   deadlines: DeadlineReminderCandidate[];
   lowStocks: StockAlert[];
+  snapshot: GlobalHouseholdSnapshot;
   appUrl: string;
 }): { subject: string; html: string; text: string } {
-  const { householdName, recipientGreeting, tasks, deadlines, lowStocks, appUrl } = params;
+  const { householdName, recipientGreeting, tasks, deadlines, lowStocks, snapshot, appUrl } = params;
+  const baseUrl = appUrl.replace(/\/$/, '');
   const overdueCount = tasks.filter((t) => t.days_overdue > 0).length;
   const todayCount = tasks.filter((t) => t.days_overdue === 0).length;
-
-  const subjectParts: string[] = [];
-  if (overdueCount > 0) subjectParts.push(`${overdueCount} tâche${overdueCount > 1 ? 's' : ''} en retard`);
-  if (todayCount > 0) subjectParts.push(`${todayCount} à faire aujourd’hui`);
-  if (deadlines.length > 0)
-    subjectParts.push(`${deadlines.length} échéance${deadlines.length > 1 ? 's' : ''} maison`);
-  const subject = `[Ben'Ménage] ${subjectParts.join(' · ')} — ${householdName}`;
-
-  // Group tasks by room
-  const byRoom = new Map<string, ReminderCandidate[]>();
-  for (const t of tasks) {
-    const list = byRoom.get(t.room_name) || [];
-    list.push(t);
-    byRoom.set(t.room_name, list);
-  }
-
   const totalMinutes = tasks.reduce((acc, t) => acc + (t.estimated_minutes || 0), 0);
 
-  let roomsHtml = '';
+  // Build concise, informative subject line
+  const subjectParts: string[] = [];
+  if (overdueCount > 0) subjectParts.push(`${overdueCount} en retard`);
+  if (todayCount > 0) subjectParts.push(`${todayCount} aujourd’hui`);
+  if (subjectParts.length === 0) subjectParts.push(`Appart ${snapshot.globalScore}%`);
+  if (snapshot.shoppingTotal > 0) subjectParts.push(`${snapshot.shoppingTotal} courses`);
+  if (deadlines.length > 0)
+    subjectParts.push(`${deadlines.length} échéance${deadlines.length > 1 ? 's' : ''}`);
+  if (snapshot.energy?.tempoToday === 'RED') subjectParts.push('⚠️ Tempo ROUGE');
+
+  const subject = `[${householdName}] Récap du jour — ${subjectParts.join(' · ')}`;
+
   const textLines: string[] = [
     `${recipientGreeting},`,
-    '',
-    `Voici les tâches ménagères qui demandent votre attention (${tasks.length} tâche${tasks.length > 1 ? 's' : ''}, ~${totalMinutes} min au total) :`,
+    `Récapitulatif global du ${formatFrenchDate(snapshot.today)} — État de l’appart : ${snapshot.globalScore}%`,
     '',
   ];
 
-  for (const [roomName, roomTasks] of byRoom.entries()) {
-    textLines.push(`=== ${roomName} ===`);
-    const rowsHtml = roomTasks
-      .map((t) => {
-        const badgeBg = t.days_overdue > 0 ? '#FDECEC' : '#FEF5E7';
-        const badgeColor = t.days_overdue > 0 ? '#B93838' : '#A66A15';
-        const delayLabel =
-          t.days_overdue > 0
-            ? `En retard de ${t.days_overdue} j`
-            : 'À faire aujourd’hui';
-        const assigneeText = t.assigned_name ? ` · ${escapeHtml(t.assigned_name)}` : '';
-        textLines.push(`- ${t.title} (${delayLabel}, ~${t.estimated_minutes} min)`);
-        return `
-          <tr>
-            <td style="padding:12px 14px;border-bottom:1px solid #EFEAE3;">
-              <div style="font-weight:600;color:#1F2421;font-size:15px;margin-bottom:3px;">
-                ${escapeHtml(t.title)}
-              </div>
-              ${
-                t.description
-                  ? `<div style="color:#656D67;font-size:13px;line-height:1.4;margin-bottom:6px;">${escapeHtml(t.description)}</div>`
-                  : ''
-              }
-              <div style="font-size:12px;color:#7A827C;">
-                Échéance : ${escapeHtml(formatFrenchDate(t.next_due_at))} · ~${t.estimated_minutes} min${assigneeText}
-              </div>
-            </td>
-            <td style="padding:12px 14px;border-bottom:1px solid #EFEAE3;text-align:right;vertical-align:top;white-space:nowrap;">
-              <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${badgeBg};color:${badgeColor};font-size:12px;font-weight:600;">
-                ${delayLabel}
-              </span>
-            </td>
-          </tr>`;
-      })
-      .join('');
-
-    roomsHtml += `
-      <div style="margin-bottom:20px;">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#3D7A5E;margin-bottom:8px;">
-          ${escapeHtml(roomName)}
-        </div>
-        <table width="100%" cellpadding="0" cellspacing="0" style="background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;overflow:hidden;border-collapse:separate;">
-          ${rowsHtml}
-        </table>
+  // ---- 1. Tasks block ----
+  let tasksBlockHtml = '';
+  if (tasks.length === 0) {
+    textLines.push('✓ Aucune tâche ménagère en retard ni prévue aujourd’hui !', '');
+    tasksBlockHtml = `
+      <div style="margin-bottom:20px;padding:16px 18px;background:#EEF5F1;border:1px solid #C6DFD1;border-radius:12px;color:#24533E;font-size:14px;">
+        <strong>✨ Appartement nickel aujourd’hui !</strong> Aucune tâche ménagère en retard ni due ce jour.
       </div>`;
+  } else {
+    const byRoom = new Map<string, ReminderCandidate[]>();
+    for (const t of tasks) {
+      const list = byRoom.get(t.room_name) || [];
+      list.push(t);
+      byRoom.set(t.room_name, list);
+    }
+
+    textLines.push(`=== Tâches du jour & en retard (${tasks.length}, ~${totalMinutes} min) ===`);
+    let roomsHtml = '';
+    for (const [roomName, roomTasks] of byRoom.entries()) {
+      textLines.push(`[${roomName}]`);
+      const rowsHtml = roomTasks
+        .map((t) => {
+          const badgeBg = t.days_overdue > 0 ? '#FDECEC' : '#FEF5E7';
+          const badgeColor = t.days_overdue > 0 ? '#B93838' : '#A66A15';
+          const delayLabel =
+            t.days_overdue > 0 ? `Retard ${t.days_overdue} j` : 'Aujourd’hui';
+          const assigneeText = t.assigned_name ? ` · ${escapeHtml(t.assigned_name)}` : '';
+          textLines.push(`- ${t.title} (${delayLabel}, ~${t.estimated_minutes} min)`);
+          return `
+            <tr>
+              <td style="padding:11px 14px;border-bottom:1px solid #EFEAE3;">
+                <div style="font-weight:600;color:#1F2421;font-size:14px;">${escapeHtml(t.title)}</div>
+                ${
+                  t.description
+                    ? `<div style="color:#656D67;font-size:12px;line-height:1.4;margin-top:2px;">${escapeHtml(t.description)}</div>`
+                    : ''
+                }
+                <div style="font-size:11px;color:#7A827C;margin-top:3px;">~${t.estimated_minutes} min${assigneeText}</div>
+              </td>
+              <td style="padding:11px 14px;border-bottom:1px solid #EFEAE3;text-align:right;vertical-align:top;white-space:nowrap;">
+                <span style="display:inline-block;padding:4px 9px;border-radius:999px;background:${badgeBg};color:${badgeColor};font-size:11px;font-weight:700;">
+                  ${delayLabel}
+                </span>
+              </td>
+            </tr>`;
+        })
+        .join('');
+
+      roomsHtml += `
+        <div style="margin-bottom:12px;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#3D7A5E;margin-bottom:6px;">
+            ${escapeHtml(roomName)}
+          </div>
+          <table width="100%" cellpadding="0" cellspacing="0" style="background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;overflow:hidden;border-collapse:separate;">
+            ${rowsHtml}
+          </table>
+        </div>`;
+    }
     textLines.push('');
+
+    tasksBlockHtml = `
+      <div style="margin-bottom:20px;">
+        <div style="font-size:14px;font-weight:700;color:#1F2421;margin-bottom:10px;">
+          🧹 Tâches du jour &amp; en retard (${tasks.length} · ~${totalMinutes} min)
+        </div>
+        ${roomsHtml}
+      </div>`;
   }
 
+  // ---- Tomorrow preview ----
+  let tomorrowHtml = '';
+  if (snapshot.tomorrowTasks.length > 0) {
+    textLines.push('=== À prévoir demain ===');
+    const items = snapshot.tomorrowTasks
+      .map((t) => {
+        textLines.push(`- ${t.title} (${t.room_name})`);
+        return `<li style="margin:3px 0;"><strong>${escapeHtml(t.title)}</strong> <span style="color:#7A827C;">(${escapeHtml(t.room_name)} · ~${t.estimated_minutes} min)</span></li>`;
+      })
+      .join('');
+    textLines.push('');
+    tomorrowHtml = `
+      <div style="margin-bottom:20px;padding:13px 16px;background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;">
+        <div style="font-size:12px;font-weight:700;color:#5D6660;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px;">
+          📅 À prévoir demain (${snapshot.tomorrowTasks.length})
+        </div>
+        <ul style="margin:0;padding-left:18px;font-size:13px;color:#2E3530;">${items}</ul>
+      </div>`;
+  }
+
+  // ---- 2. Weekly Menu ----
+  let menuHtml = '';
+  if (snapshot.menuRecipes.length > 0) {
+    textLines.push('=== Menu de la semaine ===');
+    const rows = snapshot.menuRecipes
+      .map((r) => {
+        textLines.push(`- ${r.title} (${r.menu_servings} pers.)`);
+        return `<div style="padding:6px 0;border-bottom:1px solid #F4F0EA;font-size:13px;color:#1F2421;">${escapeHtml(r.emoji)} <strong>${escapeHtml(r.title)}</strong> <span style="color:#7A827C;font-size:12px;">· ${r.menu_servings} pers. · ${r.prep_minutes + r.cook_minutes} min</span></div>`;
+      })
+      .join('');
+    textLines.push('');
+    menuHtml = `
+      <div style="margin-bottom:20px;padding:15px 16px;background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;">
+        <div style="font-size:13px;font-weight:700;color:#1F2421;margin-bottom:6px;">
+          🍽️ Menu prévu (${snapshot.menuRecipes.length} recette${snapshot.menuRecipes.length > 1 ? 's' : ''})
+        </div>
+        ${rows}
+      </div>`;
+  }
+
+  // ---- 3. Shopping List ----
+  let shoppingHtml = '';
+  if (snapshot.shoppingTotal > 0) {
+    textLines.push(`=== Courses à faire (${snapshot.shoppingTotal} articles) ===`);
+    const chips = snapshot.shoppingItems
+      .map((it) => {
+        const label = it.quantity ? `${it.name} (${it.quantity})` : it.name;
+        textLines.push(`- ${label}`);
+        return `<span style="display:inline-block;margin:0 6px 6px 0;padding:5px 10px;border-radius:999px;font-size:12px;background:#FAF8F5;border:1px solid #EAE4DC;color:#1F2421;">${escapeHtml(label)}</span>`;
+      })
+      .join('');
+    const extra =
+      snapshot.shoppingTotal > snapshot.shoppingItems.length
+        ? `<span style="display:inline-block;padding:5px 8px;font-size:12px;color:#6B746E;">+${snapshot.shoppingTotal - snapshot.shoppingItems.length} autres…</span>`
+        : '';
+    textLines.push('');
+    shoppingHtml = `
+      <div style="margin-bottom:20px;padding:15px 16px;background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;">
+        <div style="font-size:13px;font-weight:700;color:#1F2421;margin-bottom:10px;">
+          🛒 Courses à faire (${snapshot.shoppingTotal} article${snapshot.shoppingTotal > 1 ? 's' : ''})
+        </div>
+        <div>${chips}${extra}</div>
+      </div>`;
+  }
+
+  // ---- 4. Low / Out Stocks (with real quantities!) ----
+  let stockHtml = '';
+  if (lowStocks.length > 0) {
+    textLines.push('=== Stocks à surveiller ===');
+    const chips = lowStocks
+      .map((s) => {
+        const isOut = s.status === 'out';
+        const qtyTxt = formatStockQty(s.current_quantity ?? 0, s.unit || '');
+        textLines.push(`- ${s.name} : ${qtyTxt} (${isOut ? 'Épuisé' : 'Bientôt vide'})`);
+        return `<span style="display:inline-block;margin:0 6px 6px 0;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;background:${
+          isOut ? '#FDECEC' : '#FEF5E7'
+        };color:${isOut ? '#B93838' : '#A66A15'};">${escapeHtml(s.name)} · ${escapeHtml(qtyTxt)}</span>`;
+      })
+      .join('');
+    textLines.push('');
+    stockHtml = `
+      <div style="margin-bottom:20px;padding:15px 16px;background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;">
+        <div style="font-size:13px;font-weight:700;color:#1F2421;margin-bottom:10px;">
+          📦 Stocks bas ou épuisés (${lowStocks.length})
+        </div>
+        <div>${chips}</div>
+      </div>`;
+  }
+
+  // ---- 5. Home Deadlines & Warranties ----
   let deadlinesHtml = '';
   if (deadlines.length > 0) {
     textLines.push('=== Échéances importantes & Garanties ===');
@@ -299,86 +564,118 @@ function buildReminderHtml(params: {
         textLines.push(`- ${d.title} (${formatFrenchDate(d.due_date)} — ${label})`);
         return `
           <tr>
-            <td style="padding:11px 14px;border-bottom:1px solid #EFEAE3;">
-              <div style="font-weight:600;color:#1F2421;font-size:14px;">${escapeHtml(d.title)}</div>
-              <div style="font-size:12px;color:#7A827C;margin-top:2px;">
-                Date : ${escapeHtml(formatFrenchDate(d.due_date))}${
-                  d.provider ? ` · ${escapeHtml(d.provider)}` : ''
-                }
+            <td style="padding:10px 14px;border-bottom:1px solid #EFEAE3;">
+              <div style="font-weight:600;color:#1F2421;font-size:13px;">${escapeHtml(d.title)}</div>
+              <div style="font-size:11px;color:#7A827C;margin-top:2px;">
+                ${escapeHtml(formatFrenchDate(d.due_date))}${d.provider ? ` · ${escapeHtml(d.provider)}` : ''}
               </div>
             </td>
-            <td style="padding:11px 14px;border-bottom:1px solid #EFEAE3;text-align:right;white-space:nowrap;">
-              <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${badgeBg};color:${badgeColor};font-size:12px;font-weight:600;">
+            <td style="padding:10px 14px;border-bottom:1px solid #EFEAE3;text-align:right;white-space:nowrap;">
+              <span style="display:inline-block;padding:4px 9px;border-radius:999px;background:${badgeBg};color:${badgeColor};font-size:11px;font-weight:700;">
                 ${label}
               </span>
             </td>
           </tr>`;
       })
       .join('');
+    textLines.push('');
     deadlinesHtml = `
-      <div style="margin-top:22px;margin-bottom:20px;">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#A66A15;margin-bottom:8px;">
-          Échéances importantes &amp; Garanties
+      <div style="margin-bottom:20px;">
+        <div style="font-size:13px;font-weight:700;color:#A66A15;margin-bottom:8px;">
+          📋 Échéances maison &amp; Garanties
         </div>
         <table width="100%" cellpadding="0" cellspacing="0" style="background:#FFFFFF;border:1px solid #F2DCBA;border-radius:12px;overflow:hidden;border-collapse:separate;">
           ${rows}
         </table>
       </div>`;
-    textLines.push('');
   }
 
-  let stockHtml = '';
-  if (lowStocks.length > 0) {
-    textLines.push('=== Produits à racheter bientôt ===');
-    const chips = lowStocks
-      .map((s) => {
-        const isOut = s.status === 'out';
-        textLines.push(`- ${s.name} (${isOut ? 'Épuisé' : 'Bientôt vide'})`);
-        return `<span style="display:inline-block;margin:0 6px 6px 0;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;background:${
-          isOut ? '#FDECEC' : '#FEF5E7'
-        };color:${isOut ? '#B93838' : '#A66A15'};">${escapeHtml(s.name)} (${
-          isOut ? 'Épuisé' : 'Bientôt vide'
-        })</span>`;
-      })
-      .join('');
-    stockHtml = `
-      <div style="margin-top:24px;padding:16px;background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;">
-        <div style="font-size:13px;font-weight:700;color:#1F2421;margin-bottom:10px;">
-          Produits ménagers & essentiels à surveiller
-        </div>
-        <div>${chips}</div>
-      </div>`;
+  // ---- 6. Energy / Tempo snapshot ----
+  let energyHtml = '';
+  if (snapshot.energy) {
+    const e = snapshot.energy;
+    const parts: string[] = [];
+    if (e.tempoToday) parts.push(tempoBadgeHtml('Tempo aujourd’hui', e.tempoToday));
+    if (e.tempoTomorrow) parts.push(tempoBadgeHtml('Demain', e.tempoTomorrow));
+    const statsParts: string[] = [];
+    if (e.lastDayKwh !== null && e.lastDate) statsParts.push(`Dernier relevé (${e.lastDate}) : <strong>${e.lastDayKwh} kWh</strong>`);
+    if (e.avg7dKwh !== null) statsParts.push(`Moy. 7 j : <strong>${e.avg7dKwh} kWh/j</strong>`);
+
+    if (parts.length > 0 || statsParts.length > 0) {
+      textLines.push('=== Suivi Énergie ===');
+      if (e.tempoToday) textLines.push(`Tempo aujourd’hui : ${e.tempoToday}`);
+      if (e.lastDayKwh !== null) textLines.push(`Dernier relevé : ${e.lastDayKwh} kWh (moy. 7j : ${e.avg7dKwh ?? '-'} kWh/j)`);
+      textLines.push('');
+
+      energyHtml = `
+        <div style="margin-bottom:20px;padding:15px 16px;background:#FFFFFF;border:1px solid #EAE4DC;border-radius:12px;">
+          <div style="font-size:13px;font-weight:700;color:#1F2421;margin-bottom:8px;">⚡ Point Énergie</div>
+          ${parts.length > 0 ? `<div style="margin-bottom:8px;">${parts.join(' ')}</div>` : ''}
+          ${statsParts.length > 0 ? `<div style="font-size:12px;color:#5D6660;">${statsParts.join(' · ')}</div>` : ''}
+        </div>`;
+    }
   }
 
-  textLines.push('', `Ouvrir Ben'Ménage : ${appUrl}`);
+  textLines.push(`Ouvrir Ben'Ménage : ${baseUrl}`);
 
   const html = `<!doctype html>
 <html lang="fr">
   <body style="margin:0;padding:0;background:#FAF8F5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1F2421;">
-    <div style="max-width:600px;margin:0 auto;padding:28px 16px;">
+    <div style="max-width:600px;margin:0 auto;padding:24px 14px;">
       <div style="background:#3D7A5E;color:#FAF8F5;padding:22px 24px;border-radius:16px 16px 0 0;">
-        <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.1em;opacity:0.85;">${escapeHtml(householdName)}</div>
-        <h1 style="margin:6px 0 0;font-size:22px;font-weight:700;">Rappel tâches ménagères</h1>
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.1em;opacity:0.85;">${escapeHtml(householdName)} · ${escapeHtml(formatFrenchDate(snapshot.today))}</div>
+        <h1 style="margin:6px 0 0;font-size:21px;font-weight:700;">Récap global du jour</h1>
       </div>
-      <div style="background:#FAF8F5;padding:24px;border:1px solid #EAE4DC;border-top:none;border-radius:0 0 16px 16px;">
-        <p style="margin:0 0 18px;font-size:15px;line-height:1.5;color:#2E3530;">
-          ${escapeHtml(recipientGreeting)},<br/>
-          <strong>${tasks.length} tâche${tasks.length > 1 ? 's' : ''}</strong> ${
-            tasks.length > 1 ? 'arrivent' : 'arrive'
-          } à échéance ou dépassent leur délai habituel (environ <strong>${totalMinutes} min</strong> au total).
+
+      <div style="background:#FAF8F5;padding:20px;border:1px solid #EAE4DC;border-top:none;border-radius:0 0 16px 16px;">
+        <p style="margin:0 0 16px;font-size:14px;color:#2E3530;">
+          ${escapeHtml(recipientGreeting)}, voici le point complet sur la maison ce matin :
         </p>
 
-        ${roomsHtml}
-        ${deadlinesHtml}
-        ${stockHtml}
+        <!-- 4 Global KPI mini-cards -->
+        <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:20px;border-collapse:separate;border-spacing:6px 0;">
+          <tr>
+            <td width="25%" style="background:#FFFFFF;border:1px solid #EAE4DC;border-radius:10px;padding:10px 8px;text-align:center;">
+              <div style="font-size:10px;color:#7A827C;font-weight:600;text-transform:uppercase;">Appart</div>
+              <div style="font-size:18px;font-weight:700;color:#3D7A5E;margin-top:2px;">${snapshot.globalScore}%</div>
+            </td>
+            <td width="25%" style="background:#FFFFFF;border:1px solid #EAE4DC;border-radius:10px;padding:10px 8px;text-align:center;">
+              <div style="font-size:10px;color:#7A827C;font-weight:600;text-transform:uppercase;">Tâches</div>
+              <div style="font-size:18px;font-weight:700;color:${tasks.length > 0 ? '#B93838' : '#3D7A5E'};margin-top:2px;">${tasks.length}</div>
+            </td>
+            <td width="25%" style="background:#FFFFFF;border:1px solid #EAE4DC;border-radius:10px;padding:10px 8px;text-align:center;">
+              <div style="font-size:10px;color:#7A827C;font-weight:600;text-transform:uppercase;">Courses</div>
+              <div style="font-size:18px;font-weight:700;color:#1F2421;margin-top:2px;">${snapshot.shoppingTotal}</div>
+            </td>
+            <td width="25%" style="background:#FFFFFF;border:1px solid #EAE4DC;border-radius:10px;padding:10px 8px;text-align:center;">
+              <div style="font-size:10px;color:#7A827C;font-weight:600;text-transform:uppercase;">Stocks bas</div>
+              <div style="font-size:18px;font-weight:700;color:${lowStocks.length > 0 ? '#A66A15' : '#3D7A5E'};margin-top:2px;">${lowStocks.length}</div>
+            </td>
+          </tr>
+        </table>
 
-        <div style="text-align:center;margin-top:26px;">
-          <a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#3D7A5E;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:10px;">
-            Ouvrir Ben'Ménage
+        ${tasksBlockHtml}
+        ${tomorrowHtml}
+        ${menuHtml}
+        ${shoppingHtml}
+        ${stockHtml}
+        ${deadlinesHtml}
+        ${energyHtml}
+
+        <!-- Direct deep-link shortcuts -->
+        <div style="text-align:center;margin-top:22px;">
+          <a href="${escapeHtml(baseUrl)}/#dashboard" style="display:inline-block;background:#3D7A5E;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:11px 22px;border-radius:10px;margin:4px;">
+            Ouvrir Ben’Ménage
           </a>
         </div>
-        <p style="margin:22px 0 0;font-size:12px;color:#8B938D;text-align:center;">
-          Rappel automatique configurable dans Paramètres &gt; Rappels email.
+        <div style="text-align:center;margin-top:10px;font-size:12px;">
+          <a href="${escapeHtml(baseUrl)}/#tasks" style="color:#3D7A5E;text-decoration:none;margin:0 8px;">Tâches</a> ·
+          <a href="${escapeHtml(baseUrl)}/#shopping" style="color:#3D7A5E;text-decoration:none;margin:0 8px;">Courses</a> ·
+          <a href="${escapeHtml(baseUrl)}/#stocks" style="color:#3D7A5E;text-decoration:none;margin:0 8px;">Stocks</a> ·
+          <a href="${escapeHtml(baseUrl)}/#energy" style="color:#3D7A5E;text-decoration:none;margin:0 8px;">Énergie</a>
+        </div>
+        <p style="margin:20px 0 0;font-size:11px;color:#8B938D;text-align:center;">
+          Récap quotidien automatique (1×/jour) configurable dans Réglages.
         </p>
       </div>
     </div>
@@ -398,10 +695,13 @@ export async function runReminderDispatch(options?: {
   message: string;
 }> {
   const settings = getAllSettings();
-  const candidates = getReminderCandidates(Boolean(options?.ignoreCooldown));
-  const deadlineCandidates = getDeadlineReminderCandidates(Boolean(options?.ignoreCooldown));
+  const isDailyGlobal = settings.email_daily_global !== 'false';
+  // In global daily recap mode, always include today's & overdue tasks cleanly (1x/day recap)
+  const ignoreTaskCooldown = Boolean(options?.ignoreCooldown) || isDailyGlobal;
+  const candidates = getReminderCandidates(ignoreTaskCooldown);
+  const deadlineCandidates = getDeadlineReminderCandidates(Boolean(options?.ignoreCooldown) || isDailyGlobal);
 
-  if (candidates.length === 0 && deadlineCandidates.length === 0) {
+  if (!isDailyGlobal && candidates.length === 0 && deadlineCandidates.length === 0) {
     return {
       sent: false,
       emailsSent: 0,
@@ -424,12 +724,15 @@ export async function runReminderDispatch(options?: {
   }
 
   const lowStocks: StockAlert[] =
-    settings.email_include_low_stock === 'true'
+    settings.email_include_low_stock !== 'false'
       ? (db
-          .prepare("SELECT id, name, category, status FROM stock_items WHERE status IN ('low', 'out') ORDER BY status DESC, name ASC")
+          .prepare(
+            "SELECT id, name, category, status, current_quantity, unit FROM stock_items WHERE status IN ('low', 'out') ORDER BY status DESC, name ASC"
+          )
           .all() as StockAlert[])
       : [];
 
+  const snapshot = collectGlobalSnapshot();
   const transporter = createTransporter(settings);
   const from = settings.smtp_from || "Ben'Ménage <noreply@benmenage.local>";
   const householdName = settings.household_name || 'Chez Ben';
@@ -455,7 +758,7 @@ export async function runReminderDispatch(options?: {
         const userTasks = candidates.filter(
           (t) => t.assigned_to === null || t.assigned_to === user.id
         );
-        if (userTasks.length === 0 && deadlineCandidates.length === 0) continue;
+        if (!isDailyGlobal && userTasks.length === 0 && deadlineCandidates.length === 0) continue;
 
         const emailContent = buildReminderHtml({
           householdName,
@@ -463,6 +766,7 @@ export async function runReminderDispatch(options?: {
           tasks: userTasks,
           deadlines: deadlineCandidates,
           lowStocks,
+          snapshot,
           appUrl,
         });
 
@@ -494,6 +798,7 @@ export async function runReminderDispatch(options?: {
         tasks: candidates,
         deadlines: deadlineCandidates,
         lowStocks,
+        snapshot,
         appUrl,
       });
 
@@ -531,20 +836,18 @@ export async function runReminderDispatch(options?: {
       sent: emailsSent > 0,
       emailsSent,
       taskCount: remindedTaskIds.size + deadlineCandidates.length,
-      message: `${emailsSent} email${emailsSent > 1 ? 's' : ''} envoyé${emailsSent > 1 ? 's' : ''} (${
+      message: `Récap global envoyé (${emailsSent} email${emailsSent > 1 ? 's' : ''} · ${
         remindedTaskIds.size
-      } tâche${remindedTaskIds.size > 1 ? 's' : ''}${
-        deadlineCandidates.length > 0
-          ? ` + ${deadlineCandidates.length} échéance${deadlineCandidates.length > 1 ? 's' : ''}`
-          : ''
-      }).`,
+      } tâche${remindedTaskIds.size > 1 ? 's' : ''} · ${snapshot.shoppingTotal} courses · ${
+        lowStocks.length
+      } stocks bas).`,
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
     insertLog.run(
       nowIso,
       recipients.map((r) => r.email).join(', '),
-      `[Ben'Ménage] Rappel tâches`,
+      `[Ben'Ménage] Récap du jour`,
       candidates.length,
       'failed',
       errMsg
@@ -566,7 +869,7 @@ export async function sendTestEmail(targetEmail: string): Promise<void> {
       from,
       to: targetEmail,
       subject,
-      text: `Bonjour,\n\nLa configuration SMTP de Ben'Ménage fonctionne parfaitement !\nVous recevrez vos rappels automatiques ici lorsque des tâches ménagères dépasseront leur délai.\n\nAccéder à l'application : ${appUrl}`,
+      text: `Bonjour,\n\nLa configuration SMTP de Ben'Ménage fonctionne parfaitement !\nVous recevrez votre récap global quotidien (1x/jour) ici.\n\nAccéder à l'application : ${appUrl}`,
       html: `
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:520px;margin:24px auto;background:#FFFFFF;border:1px solid #EAE4DC;border-radius:16px;overflow:hidden;">
           <div style="background:#3D7A5E;color:#FAF8F5;padding:20px 24px;">
@@ -575,7 +878,7 @@ export async function sendTestEmail(targetEmail: string): Promise<void> {
           <div style="padding:24px;color:#1F2421;line-height:1.6;">
             <p style="margin-top:0;">Bonjour,</p>
             <p>Votre serveur d'envoi d'emails pour <strong>${escapeHtml(householdName)}</strong> est bien opérationnel.</p>
-            <p>Les rappels automatiques seront envoyés selon vos préférences dès qu'une tâche ménagère atteint ou dépasse son échéance.</p>
+            <p>Vous recevrez votre <strong>récapitulatif global quotidien (1×/jour)</strong> avec les tâches du jour, les courses, le menu, les stocks et les échéances maison.</p>
             <p style="margin-bottom:0;"><a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#3D7A5E;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;">Ouvrir Ben'Ménage</a></p>
           </div>
         </div>
@@ -595,7 +898,7 @@ export async function sendTestEmail(targetEmail: string): Promise<void> {
 }
 
 export function startEmailScheduler(): cron.ScheduledTask {
-  // Check every 10 minutes if it's time to run today's automatic digest
+  // Check every 10 minutes if it's time to send today's single daily global digest (1x/day)
   const task = cron.schedule('*/10 * * * *', async () => {
     try {
       const settings = getAllSettings();
@@ -617,9 +920,7 @@ export function startEmailScheduler(): cron.ScheduledTask {
       if (currentTotalMin < targetTotalMin) return;
 
       const result = await runReminderDispatch({ manual: false, ignoreCooldown: false });
-      // Only mark today as done once dispatch succeeded (allows retry on transient SMTP outage)
       setSetting('last_scheduler_run_date', dateStr);
-      // Prune old email logs (> 90 days)
       const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
       db.prepare('DELETE FROM email_logs WHERE sent_at < ?').run(cutoffIso);
       console.log(`[Scheduler] ${dateStr} — ${result.message}`);
@@ -627,6 +928,6 @@ export function startEmailScheduler(): cron.ScheduledTask {
       console.error('[Scheduler] Erreur lors de l’envoi automatique:', err);
     }
   });
-  console.log('[Scheduler] Planificateur de rappels email démarré (vérification toutes les 10 min).');
+  console.log('[Scheduler] Planificateur de récap quotidien démarré (1×/jour, vérif. toutes les 10 min).');
   return task;
 }

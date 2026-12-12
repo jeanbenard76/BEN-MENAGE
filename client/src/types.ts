@@ -223,6 +223,7 @@ export interface AppSettings {
   default_grace_days: string;
   reminder_cooldown_days: string;
   email_include_low_stock: string;
+  email_daily_global?: string;
   email_mode: 'shared_digest' | 'per_user';
   smtp_host: string;
   smtp_port: string;

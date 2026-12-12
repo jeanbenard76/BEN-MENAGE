@@ -307,10 +307,11 @@ export function SettingsPage({
               </div>
               <div>
                 <h2 className="font-serif-display text-lg font-bold text-[#1F2421]">
-                  Rappels email automatiques
+                  Récapitulatif quotidien &amp; Rappels email
                 </h2>
                 <p className="text-xs text-[#6B746E]">
-                  Envoi quotidien lorsque des tâches dépassent leur délai habituel
+                  1 email par jour avec les tâches du jour et un récap global de toute la maison
+                  (courses, menu, stocks, échéances, énergie).
                 </p>
               </div>
             </div>
@@ -398,20 +399,41 @@ export function SettingsPage({
             </div>
           </div>
 
-          <label className="flex items-center gap-2.5 text-xs font-medium text-[#3F4842] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.email_include_low_stock === 'true'}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  email_include_low_stock: e.target.checked ? 'true' : 'false',
-                })
-              }
-              className="w-4 h-4 accent-[#3D7A5E]"
-            />
-            Inclure aussi les produits ménagers bientôt vides ou épuisés dans l’email de rappel
-          </label>
+          <div className="space-y-2.5">
+            <label className="flex items-center gap-2.5 text-xs font-medium text-[#1F2421] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.email_daily_global !== 'false'}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    email_daily_global: e.target.checked ? 'true' : 'false',
+                  })
+                }
+                className="w-4 h-4 accent-[#3D7A5E]"
+              />
+              <span>
+                <strong>Récap global quotidien (1x/jour)</strong> : envoyer chaque jour le bilan
+                complet (score appart, tâches du jour + demain, courses, menu, stocks, échéances,
+                énergie), même si 0 tâche n’est en retard
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2.5 text-xs font-medium text-[#3F4842] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.email_include_low_stock === 'true'}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    email_include_low_stock: e.target.checked ? 'true' : 'false',
+                  })
+                }
+                className="w-4 h-4 accent-[#3D7A5E]"
+              />
+              Inclure les produits en stock bas ou épuisés (avec quantités restantes)
+            </label>
+          </div>
         </section>
 
         {/* Section 2: SMTP configuration */}

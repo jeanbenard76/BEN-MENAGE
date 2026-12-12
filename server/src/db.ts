@@ -656,8 +656,9 @@ function seedInitialData(): void {
     email_enabled: process.env.EMAIL_ENABLED || 'false',
     email_check_time: process.env.EMAIL_CHECK_TIME || '08:30',
     default_grace_days: process.env.DEFAULT_GRACE_DAYS || '0',
-    reminder_cooldown_days: process.env.REMINDER_COOLDOWN_DAYS || '2',
+    reminder_cooldown_days: process.env.REMINDER_COOLDOWN_DAYS || '1',
     email_include_low_stock: 'true',
+    email_daily_global: 'true',
     email_mode: 'shared_digest', // 'shared_digest' | 'per_user'
     smtp_host: process.env.SMTP_HOST || '',
     smtp_port: process.env.SMTP_PORT || '587',
