@@ -87,7 +87,7 @@ export function FloorPlanInteractive({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[#D4942A]" />
-            À prévoir
+            Aujourd’hui
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[#C84B4B]" />

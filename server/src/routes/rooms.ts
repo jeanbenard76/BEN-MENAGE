@@ -38,7 +38,7 @@ router.get('/', (_req, res) => {
         nextTaskTitle = t.title;
       }
       if (delta < 0) overdueCount += 1;
-      else if (delta <= 2) dueSoonCount += 1;
+      else if (delta === 0) dueSoonCount += 1;
       else okCount += 1;
     }
 
@@ -46,14 +46,14 @@ router.get('/', (_req, res) => {
     if (overdueCount > 0) status = 'overdue';
     else if (dueSoonCount > 0) status = 'due_soon';
 
-    // Cleanliness score 0..100 for this room
+    // Cleanliness score 0..100 for this room (100% when nothing is overdue or due today)
     const total = roomTasks.length;
     const score =
       total === 0
         ? 100
         : Math.max(
             0,
-            Math.round(((okCount * 1 + dueSoonCount * 0.6) / total) * 100)
+            Math.round(((okCount * 1 + dueSoonCount * 0.5) / total) * 100)
           );
 
     return {

@@ -123,9 +123,14 @@ export default function App() {
 
   // Targeted refresh functions to avoid 8-request fan-out on every micro-click
   const refreshTasks = useCallback(async () => {
-    const [tasksRes, summaryRes] = await Promise.all([api.getTasks(), api.getSummary()]);
+    const [tasksRes, summaryRes, roomsRes] = await Promise.all([
+      api.getTasks(),
+      api.getSummary(),
+      api.getRooms(),
+    ]);
     setTasks(tasksRes.tasks);
     setSummary(summaryRes);
+    setRooms(roomsRes.rooms);
   }, []);
 
   const refreshShopping = useCallback(async () => {

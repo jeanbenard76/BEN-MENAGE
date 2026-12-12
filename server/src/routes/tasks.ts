@@ -292,18 +292,17 @@ router.get('/summary', (_req, res) => {
       dueTodayCount += 1;
       dueSoonCount += 1;
       overdueMinutes += t.estimated_minutes;
-    } else if (d <= 2) {
-      dueSoonCount += 1;
     } else {
       okCount += 1;
     }
   }
 
   const total = activeTasks.length;
+  // 100% up-to-date when nothing is overdue or due today (tasks in future days don't penalize today's score)
   const globalScore =
     total === 0
       ? 100
-      : Math.max(0, Math.round(((okCount + dueSoonCount * 0.6) / total) * 100));
+      : Math.max(0, Math.round(((okCount + dueTodayCount * 0.5) / total) * 100));
 
   const recentLogs = db
     .prepare(`
