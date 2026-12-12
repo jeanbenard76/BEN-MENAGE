@@ -224,13 +224,37 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
   const text = rawText.replace(/^\uFEFF/, '').trim();
   if (!text) throw new Error('Le fichier ou contenu est vide.');
 
-  // 1. JSON format (MyElectricalData / Conso API / Enedis JSON)
+  // 1. JSON format (Conso API v2 grandeur[].points[], MyElectricalData / Enedis v5 interval_reading)
   if (text.startsWith('{') || text.startsWith('[')) {
     const json = JSON.parse(text) as {
-      meter_reading?: { interval_reading?: Array<{ date: string; value: string | number; interval_length?: string }>; reading_type?: { unit?: string } };
+      grandeur?: Array<{
+        unite?: string;
+        grandeurPhysique?: string;
+        points?: Array<{ d?: string; v?: string | number }>;
+      }>;
+      meter_reading?: {
+        interval_reading?: Array<{ date: string; value: string | number; interval_length?: string }>;
+        reading_type?: { unit?: string };
+      };
       interval_reading?: Array<{ date: string; value: string | number; interval_length?: string }>;
       reading_type?: { unit?: string };
-    } | Array<{ date?: string; ts?: string; value?: string | number; kwh?: number; power_w?: number }>;
+    } | Array<{ date?: string; ts?: string; d?: string; value?: string | number; v?: string | number; kwh?: number; power_w?: number }>;
+
+    // Conso API v2 (Enedis Mesure Synchrone V2): { grandeur: [{ unite, points: [{ d, v }] }] }
+    if (!Array.isArray(json) && Array.isArray(json.grandeur) && json.grandeur.length > 0) {
+      const g = json.grandeur.find((item) => Array.isArray(item.points) && item.points.length > 0);
+      if (g && g.points && g.points.length > 0) {
+        const unitHint = (g.unite || '').toLowerCase();
+        return storeStructuredPoints(
+          g.points.map((pt) => ({
+            rawDate: String(pt.d || ''),
+            rawValue: Number(pt.v),
+          })),
+          unitHint,
+          source
+        );
+      }
+    }
 
     const readingsArr = Array.isArray(json)
       ? json
@@ -244,8 +268,8 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
     }
     return storeStructuredPoints(
       readingsArr.map((r) => ({
-        rawDate: String((r as { date?: string; ts?: string }).date || (r as { ts?: string }).ts || ''),
-        rawValue: Number((r as { value?: string | number; kwh?: number; power_w?: number }).value ?? (r as { kwh?: number }).kwh ?? (r as { power_w?: number }).power_w),
+        rawDate: String((r as { date?: string; ts?: string; d?: string }).date || (r as { ts?: string }).ts || (r as { d?: string }).d || ''),
+        rawValue: Number((r as { value?: string | number; v?: string | number; kwh?: number; power_w?: number }).value ?? (r as { v?: string | number }).v ?? (r as { kwh?: number }).kwh ?? (r as { power_w?: number }).power_w),
         intervalLength: (r as { interval_length?: string }).interval_length,
       })),
       unitHint,
@@ -487,7 +511,7 @@ export async function syncFromExternalApi(params: {
   const startDate = addDays(endDate, -clampedDays);
 
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
+    Authorization: provider === 'myelectricaldata' ? token : `Bearer ${token}`,
     Accept: 'application/json',
     'User-Agent': 'BenMenage/1.0',
   };
@@ -515,11 +539,21 @@ export async function syncFromExternalApi(params: {
   for (let offset = loadCurveDays; offset > 0; offset -= 7) {
     const chunkStart = addDays(endDate, -offset);
     const chunkEnd = addDays(endDate, -Math.max(0, offset - 7));
-    const url =
-      provider === 'conso_api'
-        ? `https://conso.boris.sh/api/consumption_load_curve?prm=${encodeURIComponent(prm)}&start=${chunkStart}&end=${chunkEnd}`
-        : `https://www.myelectricaldata.fr/consumption_load_curve/${encodeURIComponent(prm)}/start/${chunkStart}/end/${chunkEnd}/`;
-    const data = await fetchJson(url);
+    let data: unknown | null = null;
+    if (provider === 'conso_api') {
+      // Conso API v2 (Mesure Synchrone V2) with legacy fallback
+      data =
+        (await fetchJson(
+          `https://conso.boris.sh/api/courbe_de_charge_consommation?pointId=${encodeURIComponent(prm)}&dateDebut=${chunkStart}&dateFin=${chunkEnd}`
+        )) ||
+        (await fetchJson(
+          `https://conso.boris.sh/api/consumption_load_curve?prm=${encodeURIComponent(prm)}&start=${chunkStart}&end=${chunkEnd}`
+        ));
+    } else {
+      data = await fetchJson(
+        `https://www.myelectricaldata.fr/consumption_load_curve/${encodeURIComponent(prm)}/start/${chunkStart}/end/${chunkEnd}/`
+      );
+    }
     if (data) {
       try {
         const res = importEnergyText(JSON.stringify(data), provider);
@@ -530,12 +564,18 @@ export async function syncFromExternalApi(params: {
     }
   }
 
-  // Daily consumption & max power over full range
-  const dailyUrl =
+  // Daily consumption over full range
+  const dailyData =
     provider === 'conso_api'
-      ? `https://conso.boris.sh/api/daily_consumption?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
-      : `https://www.myelectricaldata.fr/daily_consumption/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`;
-  const dailyData = await fetchJson(dailyUrl);
+      ? (await fetchJson(
+          `https://conso.boris.sh/api/energie_conso_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${startDate}&dateFin=${endDate}`
+        )) ||
+        (await fetchJson(
+          `https://conso.boris.sh/api/daily_consumption?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
+        ))
+      : await fetchJson(
+          `https://www.myelectricaldata.fr/daily_consumption/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`
+        );
   if (dailyData) {
     try {
       const res = importEnergyText(JSON.stringify(dailyData), provider);
@@ -545,26 +585,44 @@ export async function syncFromExternalApi(params: {
     }
   }
 
-  const pmaxUrl =
+  // Daily max power (Pmax) over full range
+  const pmaxData =
     provider === 'conso_api'
-      ? `https://conso.boris.sh/api/consumption_max_power?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
-      : `https://www.myelectricaldata.fr/consumption_max_power/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`;
-  const pmaxData = await fetchJson(pmaxUrl);
+      ? (await fetchJson(
+          `https://conso.boris.sh/api/puissance_conso_max_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${startDate}&dateFin=${endDate}`
+        )) ||
+        (await fetchJson(
+          `https://conso.boris.sh/api/consumption_max_power?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
+        ))
+      : await fetchJson(
+          `https://www.myelectricaldata.fr/consumption_max_power/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`
+        );
   if (pmaxData) {
     try {
-      const json = pmaxData as { interval_reading?: Array<{ date: string; value: string | number }> };
-      const arr = json.interval_reading || [];
+      const json = pmaxData as {
+        grandeur?: Array<{ unite?: string; points?: Array<{ d?: string; v?: string | number }> }>;
+        meter_reading?: { interval_reading?: Array<{ date: string; value: string | number }>; reading_type?: { unit?: string } };
+        interval_reading?: Array<{ date: string; value: string | number }>;
+      };
+      const v2Group = json.grandeur?.find((g) => Array.isArray(g.points) && g.points.length > 0);
+      const isKva = (v2Group?.unite || json.meter_reading?.reading_type?.unit || '').toLowerCase() === 'kva';
+      const rows: Array<{ date: string; val: number }> = v2Group?.points
+        ? v2Group.points.map((p) => ({ date: String(p.d || '').slice(0, 10), val: Number(p.v) }))
+        : (json.meter_reading?.interval_reading || json.interval_reading || []).map((r) => ({
+            date: String(r.date || '').slice(0, 10),
+            val: Number(r.value),
+          }));
+
       const stmt = db.prepare(`
         INSERT INTO energy_daily (date, kwh, max_power_va, source)
         VALUES (?, 0, ?, ?)
         ON CONFLICT(date) DO UPDATE SET max_power_va = excluded.max_power_va
       `);
       const tx = db.transaction(() => {
-        for (const row of arr) {
-          const d = String(row.date || '').slice(0, 10);
-          const va = Math.round(Number(row.value));
-          if (/^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(va)) {
-            stmt.run(d, va, provider);
+        for (const row of rows) {
+          const va = isKva ? Math.round(row.val * 1000) : Math.round(row.val);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(row.date) && Number.isFinite(va) && va > 0) {
+            stmt.run(row.date, va, provider);
             pmaxDays++;
           }
         }
