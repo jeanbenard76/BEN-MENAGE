@@ -326,12 +326,7 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
       for (const [cat, catItems] of groupedUnchecked) {
         lines.push(`\n${CATEGORY_EMOJI[cat] || '•'} ${cat}`);
         for (const it of catItems) {
-          const parsed = parsedNotesByItemId.get(it.id);
-          const recipeSuffix =
-            parsed && parsed.recipeTags.length > 0
-              ? ` — ${parsed.recipeTags.map((t) => t.raw).join(' · ')}`
-              : '';
-          lines.push(`- ${it.name}${it.quantity ? ` (${it.quantity})` : ''}${recipeSuffix}`);
+          lines.push(`- ${it.name}${it.quantity ? ` (${it.quantity})` : ''}`);
         }
       }
     }
@@ -584,7 +579,7 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
           <span className="text-[11px] text-[#6B746E]">
             {groupMode === 'recipe'
               ? 'Chaque plat affiche ses propres ingrédients et quantités'
-              : 'Les badges verts indiquent pour quelle(s) recette(s) sert chaque aliment'}
+              : 'Bascule sur « Par recette » pour voir quel aliment sert à quel plat'}
           </span>
         </div>
       )}
@@ -871,22 +866,6 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
                               </span>
                             )}
                           </div>
-                          {parsedNote.recipeTags.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1 mt-1">
-                              {parsedNote.recipeTags.map((tag, idx) => (
-                                <span
-                                  key={idx}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF5F1] border border-[#CFE4D8] text-[#24533E] text-[11px] font-medium"
-                                >
-                                  <span>🍽️</span>
-                                  <span className="font-semibold">{tag.recipeName}</span>
-                                  {tag.detail && (
-                                    <span className="text-[#4B7561]">({tag.detail})</span>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-                          )}
                           {parsedNote.plainNotes.length > 0 && (
                             <p className="text-[11px] text-[#7A837D] mt-0.5">
                               {parsedNote.plainNotes.join(' · ')}
