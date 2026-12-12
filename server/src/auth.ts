@@ -25,7 +25,7 @@ export const SESSION_COOKIE_NAME = 'benmenage_session';
 
 let cachedJwtSecret: string | null = null;
 
-function getJwtSecret(): string {
+export function getJwtSecret(): string {
   if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 16) {
     return process.env.JWT_SECRET;
   }
@@ -69,7 +69,15 @@ export function setSessionCookie(res: Response, token: string): void {
 }
 
 export function clearSessionCookie(res: Response): void {
-  res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+  const isSecure =
+    process.env.COOKIE_SECURE === 'true' ||
+    (process.env.APP_URL?.startsWith('https://') ?? false);
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecure,
+    path: '/',
+  });
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {

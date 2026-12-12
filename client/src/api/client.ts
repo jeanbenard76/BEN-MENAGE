@@ -8,6 +8,9 @@ import type {
   CookidooStatus,
   DeadlineReminderCandidate,
   EmailLog,
+  EnergyAnalytics,
+  EnergyApiConfig,
+  EnergyTariff,
   HistoryResponse,
   HomeBookData,
   HomeDeadline,
@@ -104,7 +107,7 @@ export const api = {
   updateTask: (id: number, payload: Partial<Task>) =>
     request<{ task: Task }>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   completeTask: (id: number, payload?: { done_date?: string; note?: string; user_id?: number }) =>
-    request<{ task: Task }>(`/api/tasks/${id}/complete`, {
+    request<{ task: Task; logId?: number }>(`/api/tasks/${id}/complete`, {
       method: 'POST',
       body: JSON.stringify(payload || {}),
     }),
@@ -400,4 +403,89 @@ export const api = {
     }),
   deleteChecklistItem: (itemId: number) =>
     request<{ ok: boolean }>(`/api/homebook/checklist-items/${itemId}`, { method: 'DELETE' }),
+
+  // Energy tracking & tariff optimizer
+  getEnergyAnalytics: (params?: {
+    from?: string;
+    to?: string;
+    hcRanges?: string;
+    shiftPct?: number;
+    redReductionPct?: number;
+    powerKva?: number;
+    bonusDay?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.hcRanges) qs.set('hcRanges', params.hcRanges);
+    if (params?.shiftPct !== undefined) qs.set('shiftPct', String(params.shiftPct));
+    if (params?.redReductionPct !== undefined) qs.set('redReductionPct', String(params.redReductionPct));
+    if (params?.powerKva !== undefined) qs.set('powerKva', String(params.powerKva));
+    if (params?.bonusDay !== undefined) qs.set('bonusDay', String(params.bonusDay));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<EnergyAnalytics>(`/api/energy/analytics${suffix}`);
+  },
+  getEnergyTariffs: () => request<{ tariffs: EnergyTariff[] }>('/api/energy/tariffs'),
+  createEnergyTariff: (payload: Partial<EnergyTariff> & { is_current?: boolean; enabled?: boolean }) =>
+    request<{ tariff: EnergyTariff }>('/api/energy/tariffs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  setCurrentEnergyTariff: (id: number) =>
+    request<{ ok: boolean }>(`/api/energy/tariffs/${id}/set-current`, { method: 'POST' }),
+  deleteEnergyTariff: (id: number) =>
+    request<{ ok: boolean }>(`/api/energy/tariffs/${id}`, { method: 'DELETE' }),
+  importEnergyData: (content: string) =>
+    request<{
+      ok: boolean;
+      summary: {
+        kind: string;
+        insertedReadings: number;
+        insertedDays: number;
+        dateFrom: string | null;
+        dateTo: string | null;
+        detectedUnit: string;
+        stepMinutes: number;
+      };
+    }>('/api/energy/import', {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+  seedDemoEnergy: () =>
+    request<{
+      ok: boolean;
+      summary: { insertedReadings: number; insertedDays: number };
+    }>('/api/energy/seed-demo', { method: 'POST' }),
+  clearEnergyData: (onlyDemo = false) =>
+    request<{ ok: boolean }>(`/api/energy/data${onlyDemo ? '?onlyDemo=true' : ''}`, {
+      method: 'DELETE',
+    }),
+  getEnergyApiConfig: () => request<EnergyApiConfig>('/api/energy/api-config'),
+  saveEnergyApiConfig: (payload: {
+    provider?: 'conso_api' | 'myelectricaldata';
+    prm?: string;
+    token?: string;
+    hcRanges?: string;
+  }) =>
+    request<{ ok: boolean }>('/api/energy/api-config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  syncEnergyApi: (payload?: {
+    provider?: 'conso_api' | 'myelectricaldata';
+    prm?: string;
+    token?: string;
+    days?: number;
+  }) =>
+    request<{
+      ok: boolean;
+      result: { loadCurvePoints: number; dailyDays: number; pmaxDays: number };
+    }>('/api/energy/sync-api', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  syncTempoCalendar: () =>
+    request<{ ok: boolean; result: { synced: number; source: string } }>('/api/energy/sync-tempo', {
+      method: 'POST',
+    }),
 };

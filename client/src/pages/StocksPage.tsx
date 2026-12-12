@@ -1,18 +1,19 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Check, Package, Plus, ShoppingCart, Trash2 } from 'lucide-react';
+import { Check, Package, Plus, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
-import type { Room, StockItem } from '../types';
+import type { Room, StockItem, ToastAction } from '../types';
 import { CATEGORY_EMOJI, SHOPPING_CATEGORIES } from '../utils/categories';
 
 interface StocksPageProps {
   items: StockItem[];
   rooms: Room[];
   onRefresh: () => Promise<void>;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, action?: ToastAction) => void;
 }
 
 export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps) {
   const [filter, setFilter] = useState<'all' | 'alert' | 'ok'>('all');
+  const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
 
   // Add form state
@@ -22,15 +23,20 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
   const [defaultQty, setDefaultQty] = useState('1');
   const [notes, setNotes] = useState('');
 
-  const alertCount = items.filter((i) => i.status !== 'ok').length;
+  const alertCount = useMemo(() => items.filter((i) => i.status !== 'ok').length, [items]);
 
   const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return items.filter((i) => {
-      if (filter === 'alert') return i.status !== 'ok';
-      if (filter === 'ok') return i.status === 'ok';
+      if (filter === 'alert' && i.status === 'ok') return false;
+      if (filter === 'ok' && i.status !== 'ok') return false;
+      if (q) {
+        const hay = `${i.name} ${i.category} ${i.notes || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [items, filter]);
+  }, [items, filter, search]);
 
   async function handleStatusChange(item: StockItem, status: 'ok' | 'low' | 'out') {
     try {
@@ -185,8 +191,18 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
         </form>
       )}
 
-      {/* Filter pills */}
-      <div className="flex items-center gap-2">
+      {/* Search & Filter pills */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 text-[#8C968F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Rechercher un produit essentiel…"
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-[#EAE4DC] text-xs sm:text-sm focus:outline-none focus:border-[#3D7A5E]"
+          />
+        </div>
         {[
           { id: 'all' as const, label: `Tous (${items.length})` },
           { id: 'alert' as const, label: `À racheter (${alertCount})` },

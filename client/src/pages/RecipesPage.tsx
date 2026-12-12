@@ -28,6 +28,7 @@ import {
 import { RecipeModal } from '../components/RecipeModal';
 import { RecipeShoppingModal } from '../components/RecipeShoppingModal';
 import { ThermomixStepText } from '../components/ThermomixStepText';
+import { copyTextSafe, getLocalTodayDateStr, useModalBehavior, useWakeLock } from '../utils/ui';
 import { ThermomixHubModal } from '../components/ThermomixHubModal';
 
 interface RecipesPageProps {
@@ -56,13 +57,26 @@ export function RecipesPage({
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
-  // Detail viewer modal state
-  const [viewingRecipe, setViewingRecipe] = useState<Recipe | null>(null);
+  // Detail viewer modal state (derived by ID so menu/share updates reflect live)
+  const [viewingRecipeId, setViewingRecipeId] = useState<number | null>(null);
+  const viewingRecipe = useMemo(
+    () => (viewingRecipeId !== null ? recipes.find((r) => r.id === viewingRecipeId) ?? null : null),
+    [recipes, viewingRecipeId]
+  );
   const [viewServings, setViewServings] = useState<number>(defaultServings);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharingBusy, setSharingBusy] = useState(false);
-  const [planDay, setPlanDay] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [planDay, setPlanDay] = useState<string>(getLocalTodayDateStr());
   const [planningCookidoo, setPlanningCookidoo] = useState(false);
+
+  // Cooking Mode state (ingredient & step check-off + screen wake lock)
+  const [checkedIngs, setCheckedIngs] = useState<Record<number, boolean>>({});
+  const [checkedSteps, setCheckedSteps] = useState<Record<number, boolean>>({});
+  const wakeLock = useWakeLock();
+  useModalBehavior(() => {
+    setViewingRecipeId(null);
+    void wakeLock.release();
+  }, viewingRecipe !== null);
 
   // Create / Edit modal state
   const [editorOpen, setEditorOpen] = useState(false);
@@ -102,11 +116,13 @@ export function RecipesPage({
   }, [recipes, search, categoryFilter]);
 
   function openDetail(recipe: Recipe) {
-    setViewingRecipe(recipe);
+    setViewingRecipeId(recipe.id);
     setViewServings(recipe.in_menu ? recipe.menu_servings : defaultServings);
     setShareUrl(
       recipe.share_token ? `${window.location.origin}/r/${recipe.share_token}` : null
     );
+    setCheckedIngs({});
+    setCheckedSteps({});
   }
 
   async function handleGenerateShareLink(recipe: Recipe) {
@@ -114,7 +130,7 @@ export function RecipesPage({
     try {
       const res = await api.shareRecipe(recipe.id);
       setShareUrl(res.share_url);
-      navigator.clipboard?.writeText(res.share_url);
+      await copyTextSafe(res.share_url);
       onToast('Lien JSON-LD Cookidoo copié ! Colle-le dans Cookidoo > Mes créations > Importer.');
       await onRefresh();
     } catch (err) {
@@ -227,7 +243,7 @@ export function RecipesPage({
 
   async function handleDeleteRecipe(id: number) {
     await api.deleteRecipe(id);
-    if (viewingRecipe?.id === id) setViewingRecipe(null);
+    if (viewingRecipe?.id === id) setViewingRecipeId(null);
     onToast('Recette supprimée.');
     await onRefresh();
   }
@@ -600,8 +616,19 @@ export function RecipesPage({
 
       {/* Full Recipe Detail Modal */}
       {viewingRecipe && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4">
-          <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            setViewingRecipeId(null);
+            void wakeLock.release();
+          }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
+          >
             {/* Header */}
             <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -623,14 +650,29 @@ export function RecipesPage({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                {wakeLock.supported && (
+                  <button
+                    type="button"
+                    onClick={() => void wakeLock.toggle()}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition cursor-pointer ${
+                      wakeLock.active
+                        ? 'bg-[#FFF5E2] border-[#D4942A] text-[#8E5B0E]'
+                        : 'bg-[#FAF8F5] border-[#EAE4DC] text-[#5D6660] hover:border-[#3D7A5E]'
+                    }`}
+                    title="Mode cuisine : empêche l’écran de s’éteindre"
+                  >
+                    {wakeLock.active ? '☀️ Écran actif' : '☀️ Cuisine'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     const target = viewingRecipe;
-                    setViewingRecipe(null);
+                    setViewingRecipeId(null);
                     setEditingRecipe(target);
                     setEditorOpen(true);
                   }}
+                  aria-label="Modifier la recette"
                   className="p-2 rounded-xl text-[#5D6660] hover:bg-[#F5F2EC] cursor-pointer"
                   title="Modifier la recette"
                 >
@@ -638,7 +680,11 @@ export function RecipesPage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setViewingRecipe(null)}
+                  onClick={() => {
+                    setViewingRecipeId(null);
+                    void wakeLock.release();
+                  }}
+                  aria-label="Fermer"
                   className="p-2 rounded-xl text-[#5D6660] hover:bg-[#F5F2EC] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -721,14 +767,23 @@ export function RecipesPage({
                       ing.unit
                     );
                     const qty = formatScaledQuantity(scaled, ing.unit);
+                    const done = Boolean(checkedIngs[idx]);
                     return (
-                      <div
+                      <button
                         key={idx}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#EFEAE2] text-sm"
+                        type="button"
+                        onClick={() =>
+                          setCheckedIngs((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                        }
+                        className={`w-full text-left flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-sm transition cursor-pointer ${
+                          done
+                            ? 'bg-[#EEF5F1] border-[#BFE0CD] opacity-65 line-through'
+                            : 'bg-[#FAF8F5] border-[#EFEAE2] hover:border-[#3D7A5E]/50'
+                        }`}
                       >
                         <span className="text-[#1F2421] font-medium truncate">
                           <span className="mr-1.5 text-xs">
-                            {CATEGORY_EMOJI[ing.category] || '•'}
+                            {done ? '✓' : CATEGORY_EMOJI[ing.category] || '•'}
                           </span>
                           {ing.name}
                           {ing.optional && (
@@ -740,7 +795,7 @@ export function RecipesPage({
                             {qty}
                           </span>
                         )}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -750,25 +805,44 @@ export function RecipesPage({
               {viewingRecipe.steps && (
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#3D7A5E] mb-2.5">
-                    Préparation
+                    Préparation <span className="normal-case font-normal text-[#7A837D]">(clique une étape pour la cocher)</span>
                   </h3>
                   <ol className="space-y-2.5">
                     {viewingRecipe.steps
                       .split('\n')
                       .filter((s) => s.trim())
-                      .map((step, idx) => (
-                        <li key={idx} className="flex items-start gap-3 text-sm text-[#2E3530]">
-                          <span className="w-6 h-6 rounded-full bg-[#EEF5F1] text-[#2E5F48] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                            {idx + 1}
-                          </span>
-                          <span className="leading-relaxed">
-                            <ThermomixStepText
-                              text={step}
-                              highlight={viewingRecipe.is_thermomix}
-                            />
-                          </span>
-                        </li>
-                      ))}
+                      .map((step, idx) => {
+                        const stepDone = Boolean(checkedSteps[idx]);
+                        return (
+                          <li
+                            key={idx}
+                            onClick={() =>
+                              setCheckedSteps((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                            }
+                            className={`flex items-start gap-3 text-sm cursor-pointer rounded-xl p-2 -mx-2 transition ${
+                              stepDone
+                                ? 'bg-[#EEF5F1]/60 text-[#7A837D] line-through'
+                                : 'text-[#2E3530] hover:bg-[#FAF8F5]'
+                            }`}
+                          >
+                            <span
+                              className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                                stepDone
+                                  ? 'bg-[#3D7A5E] text-white'
+                                  : 'bg-[#EEF5F1] text-[#2E5F48]'
+                              }`}
+                            >
+                              {stepDone ? '✓' : idx + 1}
+                            </span>
+                            <span className="leading-relaxed">
+                              <ThermomixStepText
+                                text={step}
+                                highlight={viewingRecipe.is_thermomix}
+                              />
+                            </span>
+                          </li>
+                        );
+                      })}
                   </ol>
                 </div>
               )}
@@ -870,7 +944,7 @@ export function RecipesPage({
                 onClick={() => {
                   const target = viewingRecipe;
                   const srv = viewServings;
-                  setViewingRecipe(null);
+                  setViewingRecipeId(null);
                   setShoppingFromMenu(false);
                   setShoppingEntries([{ recipe: target, servings: srv }]);
                 }}

@@ -465,4 +465,167 @@ export type NavTab =
   | 'shopping'
   | 'stocks'
   | 'homebook'
+  | 'energy'
   | 'settings';
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export type EnergyTariffType =
+  | 'base'
+  | 'hphc'
+  | 'tempo'
+  | 'weekend'
+  | 'weekend_hc'
+  | 'weekend_plus'
+  | 'weekend_plus_hc'
+  | 'zen_flex';
+
+export interface EnergyTariff {
+  id: number;
+  code: string | null;
+  name: string;
+  provider: string;
+  type: EnergyTariffType;
+  power_kva: number;
+  subscription_monthly: number;
+  price_base: number | null;
+  price_hp: number | null;
+  price_hc: number | null;
+  price_tempo_blue_hc: number | null;
+  price_tempo_blue_hp: number | null;
+  price_tempo_white_hc: number | null;
+  price_tempo_white_hp: number | null;
+  price_tempo_red_hc: number | null;
+  price_tempo_red_hp: number | null;
+  price_weekend: number | null;
+  hc_ranges: string;
+  is_current: number;
+  enabled: number;
+  notes: string;
+}
+
+export interface TariffComparisonItem {
+  tariffId: number;
+  code: string | null;
+  name: string;
+  provider: string;
+  type: EnergyTariffType;
+  isCurrent: boolean;
+  powerKva: number;
+  subscriptionMonthly: number;
+  periodSubscriptionCost: number;
+  periodEnergyCost: number;
+  periodTotalCost: number;
+  annualProjectedCost: number;
+  effectivePricePerKwh: number;
+  savingsVsCurrentAnnual: number;
+  breakdown: Record<string, { kwh: number; cost: number }>;
+  notes: string;
+}
+
+export interface EnergyRecommendation {
+  id: string;
+  priority: 'high' | 'medium' | 'info';
+  category: 'abonnement' | 'puissance' | 'horaire' | 'veille' | 'tempo';
+  title: string;
+  impactEurYear: number | null;
+  description: string;
+  action: string;
+}
+
+export interface EnergyAnalytics {
+  hasData: boolean;
+  hasLoadCurve: boolean;
+  summary: {
+    dateFrom: string | null;
+    dateTo: string | null;
+    totalDays: number;
+    readingsCount: number;
+    totalKwh: number;
+    avgDailyKwh: number;
+    annualProjectedKwh: number;
+    hcSharePct: number;
+    weekendSharePct: number;
+    co2KgAnnual: number;
+    tempoSyncedDays: number;
+  };
+  powerAnalysis: {
+    maxPowerVa: number;
+    maxPowerKw: number;
+    p99PowerW: number;
+    recommendedKva: number;
+    selectedKva: number;
+    daysOver3Kva: number;
+    daysOver6Kva: number;
+    daysOver9Kva: number;
+  };
+  baseLoad: {
+    watts: number;
+    annualKwh: number;
+    annualCostEur: number;
+    status: 'low' | 'normal' | 'high';
+    label: string;
+  };
+  tariffs: TariffComparisonItem[];
+  bestTariff: TariffComparisonItem | null;
+  currentTariff: TariffComparisonItem | null;
+  optimalHcWindows: Array<{
+    range: string;
+    label: string;
+    hcSharePct: number;
+    hcKwh: number;
+  }>;
+  hourlyProfile: Array<{
+    hour: number;
+    avgPowerW: number;
+    maxPowerW: number;
+    avgKwh: number;
+    isHc: boolean;
+  }>;
+  weekdayProfile: Array<{
+    dow: number;
+    label: string;
+    avgDailyKwh: number;
+    hcSharePct: number;
+  }>;
+  heatmap: Array<{
+    dow: number;
+    hour: number;
+    avgPowerW: number;
+  }>;
+  dailySeries: Array<{
+    date: string;
+    kwh: number;
+    hcKwh: number;
+    hpKwh: number;
+    maxPowerVa: number | null;
+    tempoColor: 'BLUE' | 'WHITE' | 'RED';
+    isAnomaly: boolean;
+  }>;
+  monthlySeries: Array<{
+    month: string;
+    kwh: number;
+    avgDailyKwh: number;
+    hcSharePct: number;
+    estimatedCost: number;
+  }>;
+  topPeaks: Array<{
+    ts: string;
+    date: string;
+    hour: number;
+    minute: number;
+    powerW: number;
+    kwh: number;
+  }>;
+  recommendations: EnergyRecommendation[];
+}
+
+export interface EnergyApiConfig {
+  provider: 'conso_api' | 'myelectricaldata';
+  prm: string;
+  tokenConfigured: boolean;
+  hcRanges: string;
+}

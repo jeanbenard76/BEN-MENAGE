@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { db, getSetting, setSetting } from '../db.js';
 import { requireAuth } from '../auth.js';
+import { normalizeFr } from '../utils/dates.js';
 import {
   extractCookidooRecipeIdFromUrl,
   importRecipeFromUrl,
@@ -455,11 +456,13 @@ router.post('/add-to-shopping', (req, res) => {
   let addedCount = 0;
   let mergedCount = 0;
 
-  const findExisting = db.prepare(`
-    SELECT id, quantity, note FROM shopping_items
-    WHERE list_id = ? AND checked = 0 AND LOWER(TRIM(name)) = LOWER(TRIM(?))
-    LIMIT 1
-  `);
+  const existingRows = db
+    .prepare('SELECT id, name, quantity, note FROM shopping_items WHERE list_id = ? AND checked = 0')
+    .all(listRow.id) as Array<{ id: number; name: string; quantity: string; note: string }>;
+  const existingMap = new Map<string, { id: number; quantity: string; note: string }>();
+  for (const row of existingRows) {
+    existingMap.set(normalizeFr(row.name), { id: row.id, quantity: row.quantity, note: row.note });
+  }
   const updateItem = db.prepare(
     'UPDATE shopping_items SET quantity = ?, note = ? WHERE id = ?'
   );
@@ -470,9 +473,8 @@ router.post('/add-to-shopping', (req, res) => {
 
   const tx = db.transaction(() => {
     for (const item of items) {
-      const existing = findExisting.get(listRow!.id, item.name) as
-        | { id: number; quantity: string; note: string }
-        | undefined;
+      const key = normalizeFr(item.name);
+      const existing = existingMap.get(key);
       if (existing) {
         const mergedQty = mergeShoppingQuantities(existing.quantity, item.quantity);
         const mergedNote =
@@ -482,9 +484,11 @@ router.post('/add-to-shopping', (req, res) => {
               : item.note
             : existing.note;
         updateItem.run(mergedQty, mergedNote, existing.id);
+        existing.quantity = mergedQty;
+        existing.note = mergedNote;
         mergedCount += 1;
       } else {
-        insertItem.run(
+        const info = insertItem.run(
           listRow!.id,
           item.name,
           item.quantity,
@@ -493,6 +497,11 @@ router.post('/add-to-shopping', (req, res) => {
           req.user!.id,
           nowIso
         );
+        existingMap.set(key, {
+          id: Number(info.lastInsertRowid),
+          quantity: item.quantity,
+          note: item.note,
+        });
         addedCount += 1;
       }
     }

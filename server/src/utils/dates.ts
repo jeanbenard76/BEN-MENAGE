@@ -27,12 +27,13 @@ export function getLocalTimeParts(date: Date = new Date()): { hour: number; minu
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(date);
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+  const rawHour = parseInt(get('hour'), 10);
   return {
     dateStr: `${get('year')}-${get('month')}-${get('day')}`,
-    hour: parseInt(get('hour'), 10),
+    hour: rawHour === 24 ? 0 : rawHour,
     minute: parseInt(get('minute'), 10),
   };
 }
@@ -70,4 +71,35 @@ export function formatFrenchDate(dateStr: string): string {
     month: 'long',
     timeZone: 'UTC',
   }).format(dt);
+}
+
+/**
+ * Adds N calendar months to YYYY-MM-DD without overflowing end-of-month
+ * (e.g. 2026-01-31 + 1 month => 2026-02-28).
+ */
+export function addMonthsSafe(dateStr: string, months: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const targetMonthIndex = m - 1 + months;
+  const targetYear = y + Math.floor(targetMonthIndex / 12);
+  const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, lastDayOfTargetMonth);
+  const mm = String(normalizedMonth + 1).padStart(2, '0');
+  const dd = String(clampedDay).padStart(2, '0');
+  return `${targetYear}-${mm}-${dd}`;
+}
+
+/**
+ * Accent- and case-insensitive normalization for French item matching
+ * (e.g. "Œufs", "oeufs", "Épinards", "epinards").
+ */
+export function normalizeFr(str: string): string {
+  return str
+    .trim()
+    .toLowerCase()
+    .replace(/œ/g, 'oe')
+    .replace(/æ/g, 'ae')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
 }

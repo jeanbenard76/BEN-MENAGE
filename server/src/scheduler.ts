@@ -594,9 +594,9 @@ export async function sendTestEmail(targetEmail: string): Promise<void> {
   }
 }
 
-export function startEmailScheduler(): void {
+export function startEmailScheduler(): cron.ScheduledTask {
   // Check every 10 minutes if it's time to run today's automatic digest
-  cron.schedule('*/10 * * * *', async () => {
+  const task = cron.schedule('*/10 * * * *', async () => {
     try {
       const settings = getAllSettings();
       if (settings.email_enabled !== 'true') return;
@@ -606,20 +606,27 @@ export function startEmailScheduler(): void {
       if (settings.last_scheduler_run_date === dateStr) return;
 
       const [targetHStr, targetMStr] = (settings.email_check_time || '08:30').split(':');
-      const targetH = parseInt(targetHStr, 10) || 8;
-      const targetM = parseInt(targetMStr, 10) || 30;
+      const parsedH = Number.parseInt(targetHStr ?? '', 10);
+      const parsedM = Number.parseInt(targetMStr ?? '', 10);
+      const targetH = Number.isFinite(parsedH) && parsedH >= 0 && parsedH <= 23 ? parsedH : 8;
+      const targetM = Number.isFinite(parsedM) && parsedM >= 0 && parsedM <= 59 ? parsedM : 30;
 
       const currentTotalMin = hour * 60 + minute;
       const targetTotalMin = targetH * 60 + targetM;
 
       if (currentTotalMin < targetTotalMin) return;
 
-      setSetting('last_scheduler_run_date', dateStr);
       const result = await runReminderDispatch({ manual: false, ignoreCooldown: false });
+      // Only mark today as done once dispatch succeeded (allows retry on transient SMTP outage)
+      setSetting('last_scheduler_run_date', dateStr);
+      // Prune old email logs (> 90 days)
+      const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+      db.prepare('DELETE FROM email_logs WHERE sent_at < ?').run(cutoffIso);
       console.log(`[Scheduler] ${dateStr} — ${result.message}`);
     } catch (err) {
       console.error('[Scheduler] Erreur lors de l’envoi automatique:', err);
     }
   });
   console.log('[Scheduler] Planificateur de rappels email démarré (vérification toutes les 10 min).');
+  return task;
 }

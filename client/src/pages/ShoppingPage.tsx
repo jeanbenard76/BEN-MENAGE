@@ -3,29 +3,32 @@ import {
   Check,
   Copy,
   Link2,
+  Pencil,
   Plus,
   ShoppingBag,
   Sparkles,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { ShoppingItem, ShoppingList } from '../types';
+import type { ShoppingItem, ShoppingList, ToastAction } from '../types';
 import {
   CATEGORY_EMOJI,
   guessShoppingCategory,
   SHOPPING_CATEGORIES,
 } from '../utils/categories';
+import { copyTextSafe, useWakeLock } from '../utils/ui';
 
 interface ShoppingPageProps {
   lists: ShoppingList[];
   items: ShoppingItem[];
   onRefresh: () => Promise<void>;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, action?: ToastAction) => void;
 }
 
 export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageProps) {
-  const [activeListId, setActiveListId] = useState<number>(lists[0]?.id || 1);
+  const [activeListId, setActiveListId] = useState<number>(lists[0]?.id || 0);
   const [name, setName] = useState('');
   const [quantity, setQuantity] = useState('');
   const [category, setCategory] = useState<string>('Épicerie salée');
@@ -35,14 +38,30 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
 
+  // Optimistic check overrides for instant supermarket responsiveness
+  const [optimisticChecked, setOptimisticChecked] = useState<Record<number, boolean>>({});
+  // Inline item editor
+  const [editingItemId, setEditingItemId] = useState<number | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editQty, setEditQty] = useState('');
+  const [editCat, setEditCat] = useState('');
+  const [editNote, setEditNote] = useState('');
+
+  const wakeLock = useWakeLock();
+
   const effectiveListId = lists.some((l) => l.id === activeListId)
     ? activeListId
-    : lists[0]?.id || 1;
+    : lists[0]?.id || 0;
   const activeList = lists.find((l) => l.id === effectiveListId);
 
   const listItems = useMemo(
-    () => items.filter((i) => i.list_id === effectiveListId),
-    [items, effectiveListId]
+    () =>
+      items
+        .filter((i) => i.list_id === effectiveListId)
+        .map((i) =>
+          optimisticChecked[i.id] !== undefined ? { ...i, checked: optimisticChecked[i.id] } : i
+        ),
+    [items, effectiveListId, optimisticChecked]
   );
 
   const uncheckedItems = useMemo(() => listItems.filter((i) => !i.checked), [listItems]);
@@ -95,21 +114,73 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
   }
 
   async function handleToggle(item: ShoppingItem) {
+    const nextChecked = !item.checked;
+    setOptimisticChecked((prev) => ({ ...prev, [item.id]: nextChecked }));
     try {
-      await api.updateShoppingItem(item.id, { checked: !item.checked });
-      if (!item.checked && item.stock_item_id) {
+      await api.updateShoppingItem(item.id, { checked: nextChecked });
+      if (nextChecked && item.stock_item_id) {
         onToast(`${item.name} remis en stock automatiquement !`);
       }
       await onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur');
+    } finally {
+      setOptimisticChecked((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
     }
   }
 
-  async function handleDeleteItem(id: number) {
+  function startEditItem(item: ShoppingItem) {
+    setEditingItemId(item.id);
+    setEditName(item.name);
+    setEditQty(item.quantity || '');
+    setEditCat(item.category || 'Épicerie salée');
+    setEditNote(item.note || '');
+  }
+
+  async function saveEditItem(e: FormEvent, itemId: number) {
+    e.preventDefault();
+    if (!editName.trim()) return;
     try {
-      await api.deleteShoppingItem(id);
+      await api.updateShoppingItem(itemId, {
+        name: editName.trim(),
+        quantity: editQty.trim(),
+        category: editCat,
+        note: editNote.trim(),
+      });
+      setEditingItemId(null);
       await onRefresh();
+      onToast('Article modifié.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur de modification');
+    }
+  }
+
+  async function handleDeleteItem(item: ShoppingItem) {
+    try {
+      await api.deleteShoppingItem(item.id);
+      await onRefresh();
+      onToast(`« ${item.name} » retiré.`, {
+        label: 'Annuler',
+        onClick: async () => {
+          try {
+            await api.createShoppingItem({
+              list_id: item.list_id,
+              name: item.name,
+              quantity: item.quantity,
+              category: item.category,
+              note: item.note,
+              stock_item_id: item.stock_item_id,
+            });
+            await onRefresh();
+          } catch {
+            onToast('Impossible de restaurer.');
+          }
+        },
+      });
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur');
     }
@@ -153,7 +224,7 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
     }
   }
 
-  function handleCopyText() {
+  async function handleCopyText() {
     if (uncheckedItems.length === 0) {
       onToast('Aucun article à copier.');
       return;
@@ -165,8 +236,8 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
         lines.push(`- ${it.name}${it.quantity ? ` (${it.quantity})` : ''}`);
       }
     }
-    navigator.clipboard?.writeText(lines.join('\n'));
-    onToast('Liste copiée dans le presse-papiers !');
+    const ok = await copyTextSafe(lines.join('\n'));
+    onToast(ok ? 'Liste copiée dans le presse-papiers !' : 'Impossible de copier automatiquement.');
   }
 
   return (
@@ -178,14 +249,29 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
             Listes de courses
           </h1>
           <p className="text-sm text-[#5D6660] mt-0.5">
-            Triées automatiquement par rayon — partagées en temps réel entre vos téléphones.
+            Triées automatiquement par rayon — synchronisées en temps réel entre vos téléphones.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {wakeLock.supported && (
+            <button
+              type="button"
+              onClick={() => void wakeLock.toggle()}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                wakeLock.active
+                  ? 'bg-[#FFF5E2] border-[#D4942A] text-[#8E5B0E]'
+                  : 'bg-white border-[#EAE4DC] hover:border-[#3D7A5E] text-[#3F4842]'
+              }`}
+              title="Empêche l’écran du téléphone de se verrouiller pendant les courses"
+            >
+              <Sun className="w-3.5 h-3.5" />
+              {wakeLock.active ? 'Écran maintenu allumé' : 'Garder l’écran allumé'}
+            </button>
+          )}
           <button
             type="button"
-            onClick={handleCopyText}
+            onClick={() => void handleCopyText()}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] hover:border-[#3D7A5E] text-xs font-semibold text-[#3F4842] transition cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5" />
@@ -359,51 +445,122 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
               </div>
 
               <div className="divide-y divide-[#F4F0EA]">
-                {catItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#FCFAF7] transition"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleToggle(item)}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                {catItems.map((item) =>
+                  editingItemId === item.id ? (
+                    <form
+                      key={item.id}
+                      onSubmit={(e) => void saveEditItem(e, item.id)}
+                      className="px-4 py-3 bg-[#FAF8F5] space-y-2"
                     >
-                      <span className="w-6 h-6 rounded-lg border-2 border-[#C8C0B4] hover:border-[#3D7A5E] flex items-center justify-center shrink-0 transition" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-medium text-[#1F2421]">{item.name}</span>
-                          {item.quantity && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#F2EDE6] text-[#4C554F] text-xs font-semibold">
-                              {item.quantity}
-                            </span>
-                          )}
-                          {item.stock_item_id && (
-                            <span
-                              title="Lié aux stocks : sera marqué En stock une fois coché"
-                              className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#3D7A5E] bg-[#EEF5F1] px-1.5 py-0.5 rounded"
-                            >
-                              <Link2 className="w-2.5 h-2.5" />
-                              Stock
-                            </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          placeholder="Article"
+                          className="px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm"
+                          required
+                        />
+                        <input
+                          type="text"
+                          value={editQty}
+                          onChange={(e) => setEditQty(e.target.value)}
+                          placeholder="Quantité (ex. 2 packs)"
+                          className="px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm"
+                        />
+                        <select
+                          value={editCat}
+                          onChange={(e) => setEditCat(e.target.value)}
+                          className="px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm"
+                        >
+                          {SHOPPING_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={editNote}
+                          onChange={(e) => setEditNote(e.target.value)}
+                          placeholder="Note (marque, bio…)"
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 rounded-lg bg-[#3D7A5E] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Enregistrer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingItemId(null)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#DDD6CC] text-xs text-[#5D6660] cursor-pointer"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div
+                      key={item.id}
+                      className="px-4 py-3 flex items-center justify-between gap-2 hover:bg-[#FCFAF7] transition"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void handleToggle(item)}
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span className="w-6 h-6 rounded-lg border-2 border-[#C8C0B4] hover:border-[#3D7A5E] flex items-center justify-center shrink-0 transition" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-medium text-[#1F2421]">{item.name}</span>
+                            {item.quantity && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#F2EDE6] text-[#4C554F] text-xs font-semibold">
+                                {item.quantity}
+                              </span>
+                            )}
+                            {item.stock_item_id && (
+                              <span
+                                title="Lié aux stocks : sera marqué En stock une fois coché"
+                                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#3D7A5E] bg-[#EEF5F1] px-1.5 py-0.5 rounded"
+                              >
+                                <Link2 className="w-2.5 h-2.5" />
+                                Stock
+                              </span>
+                            )}
+                          </div>
+                          {item.note && (
+                            <p className="text-[11px] text-[#7A837D] mt-0.5">{item.note}</p>
                           )}
                         </div>
-                        {item.note && (
-                          <p className="text-[11px] text-[#7A837D] mt-0.5">{item.note}</p>
-                        )}
-                      </div>
-                    </button>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteItem(item.id)}
-                      className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
-                      title="Supprimer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditItem(item)}
+                          aria-label={`Modifier ${item.name}`}
+                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
+                          title="Modifier"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteItem(item)}
+                          aria-label={`Supprimer ${item.name}`}
+                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
+                          title="Supprimer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
               </div>
             </div>
           ))}
@@ -448,7 +605,8 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDeleteItem(item.id)}
+                  onClick={() => void handleDeleteItem(item)}
+                  aria-label={`Supprimer ${item.name}`}
                   className="p-1 rounded-lg text-[#9DA6A0] hover:text-[#B93838] cursor-pointer"
                 >
                   <X className="w-4 h-4" />

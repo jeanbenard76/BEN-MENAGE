@@ -13,6 +13,7 @@ import {
   Settings,
   ShoppingCart,
   X,
+  Zap,
 } from 'lucide-react';
 import type { NavTab, User } from '../types';
 import { getInitials } from '../utils/format';
@@ -113,6 +114,12 @@ export function Layout({
       badgeTone: 'amber',
     },
     {
+      id: 'energy',
+      label: 'Suivi Énergie',
+      mobileLabel: 'Énergie',
+      icon: Zap,
+    },
+    {
       id: 'settings',
       label: 'Rappels & Réglages',
       mobileLabel: 'Réglages',
@@ -120,13 +127,13 @@ export function Layout({
     },
   ];
 
-  // 4 primary thumb tabs + "Plus" drawer for the remaining 5 pages
+  // 4 primary thumb tabs + "Plus" drawer for the remaining pages
   const mobilePrimaryIds: NavTab[] = ['dashboard', 'tasks', 'recipes', 'shopping'];
   const mobilePrimaryItems = mobilePrimaryIds
     .map((id) => navItems.find((n) => n.id === id)!)
     .filter(Boolean);
 
-  const mobileMoreIds: NavTab[] = ['plan', 'homebook', 'stocks', 'history', 'settings'];
+  const mobileMoreIds: NavTab[] = ['energy', 'plan', 'homebook', 'stocks', 'history', 'settings'];
   const mobileMoreItems = mobileMoreIds
     .map((id) => navItems.find((n) => n.id === id)!)
     .filter(Boolean);

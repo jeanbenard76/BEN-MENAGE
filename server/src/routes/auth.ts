@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db, getSetting, setSetting } from '../db.js';
 import {
   clearSessionCookie,
+  getJwtSecret,
   getUserCount,
   hashPassword,
   requireAuth,
@@ -21,6 +22,12 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function checkLoginRateLimit(ip: string): boolean {
   const now = Date.now();
+  // Evict expired entries to prevent unbounded memory growth
+  if (loginAttempts.size > 200) {
+    for (const [k, v] of loginAttempts) {
+      if (v.resetAt < now) loginAttempts.delete(k);
+    }
+  }
   const entry = loginAttempts.get(ip);
   if (!entry || entry.resetAt < now) {
     loginAttempts.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
@@ -39,9 +46,7 @@ router.get('/status', (req, res) => {
 
   if (token && !needsSetup) {
     try {
-      const secret = process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 16
-        ? process.env.JWT_SECRET
-        : getSetting('_jwt_secret', '');
+      const secret = getJwtSecret();
       if (secret) {
         const decoded = jwt.verify(token, secret) as { uid: number };
         const found = db

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { copyTextSafe, getLocalTodayDateStr } from '../utils/ui';
 import type {
   Checklist,
   DeadlineCategory,
@@ -64,7 +65,7 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
   const [editingDeadline, setEditingDeadline] = useState<HomeDeadline | null>(null);
   const [dlTitle, setDlTitle] = useState('');
   const [dlCat, setDlCat] = useState<DeadlineCategory>('garantie');
-  const [dlDate, setDlDate] = useState(new Date().toISOString().slice(0, 10));
+  const [dlDate, setDlDate] = useState(getLocalTodayDateStr());
   const [dlRecurrence, setDlRecurrence] = useState(0);
   const [dlRemindDays, setDlRemindDays] = useState(30);
   const [dlEmail, setDlEmail] = useState(true);
@@ -123,7 +124,7 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
     setEditingDeadline(null);
     setDlTitle('');
     setDlCat('garantie');
-    setDlDate(new Date().toISOString().slice(0, 10));
+    setDlDate(getLocalTodayDateStr());
     setDlRecurrence(0);
     setDlRemindDays(30);
     setDlEmail(true);
@@ -613,9 +614,9 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
                         </span>
                         <button
                           type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(n.value);
-                            onToast(`« ${n.title} » copié !`);
+                          onClick={async () => {
+                            const ok = await copyTextSafe(n.value);
+                            onToast(ok ? `« ${n.title} » copié !` : 'Copie impossible sur ce navigateur.');
                           }}
                           className="shrink-0 p-1 rounded-lg text-[#5D6660] hover:text-[#3D7A5E] hover:bg-white cursor-pointer"
                           title="Copier"

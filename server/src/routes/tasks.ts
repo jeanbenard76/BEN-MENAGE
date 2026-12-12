@@ -574,19 +574,35 @@ router.delete('/logs/:logId', (req, res) => {
 
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM task_logs WHERE id = ?').run(logId);
+    const taskRow = db
+      .prepare('SELECT interval_days FROM tasks WHERE id = ?')
+      .get(existing.task_id) as { interval_days: number } | undefined;
     const prev = db
       .prepare(
         'SELECT user_id, completed_at FROM task_logs WHERE task_id = ? ORDER BY completed_at DESC LIMIT 1'
       )
       .get(existing.task_id) as { user_id: number | null; completed_at: string } | undefined;
     if (prev) {
-      db.prepare('UPDATE tasks SET last_done_by = ?, last_done_at = ? WHERE id = ?').run(
-        prev.user_id,
-        prev.completed_at,
+      const prevDate = prev.completed_at.slice(0, 10);
+      const nextDue =
+        taskRow && taskRow.interval_days > 0
+          ? addDays(prevDate, taskRow.interval_days)
+          : undefined;
+      if (nextDue) {
+        db.prepare(
+          'UPDATE tasks SET last_done_by = ?, last_done_at = ?, next_due_at = ? WHERE id = ?'
+        ).run(prev.user_id, prev.completed_at, nextDue, existing.task_id);
+      } else {
+        db.prepare('UPDATE tasks SET last_done_by = ?, last_done_at = ? WHERE id = ?').run(
+          prev.user_id,
+          prev.completed_at,
+          existing.task_id
+        );
+      }
+    } else {
+      db.prepare('UPDATE tasks SET last_done_by = NULL, last_done_at = NULL WHERE id = ?').run(
         existing.task_id
       );
-    } else {
-      db.prepare('UPDATE tasks SET last_done_by = NULL WHERE id = ?').run(existing.task_id);
     }
   });
   tx();
@@ -742,6 +758,7 @@ router.post('/:id/complete', (req, res) => {
   const today = getTodayDateStr();
   const doneDate = parsed.data.done_date || today;
   const nowIso = new Date().toISOString();
+  const completedAtIso = doneDate === today ? nowIso : `${doneDate}T12:00:00.000Z`;
 
   // Allow crediting either logged-in user or partner
   let actorId = req.user!.id;
@@ -756,11 +773,13 @@ router.post('/:id/complete', (req, res) => {
     }
   }
 
+  let logId = 0;
   const tx = db.transaction(() => {
-    db.prepare(`
+    const info = db.prepare(`
       INSERT INTO task_logs (task_id, user_id, user_name, completed_at, note)
       VALUES (?, ?, ?, ?, ?)
-    `).run(id, actorId, actorName, nowIso, parsed.data.note);
+    `).run(id, actorId, actorName, completedAtIso, parsed.data.note);
+    logId = Number(info.lastInsertRowid);
 
     if (task.interval_days > 0) {
       const nextDue = addDays(doneDate, task.interval_days);
@@ -768,20 +787,20 @@ router.post('/:id/complete', (req, res) => {
         UPDATE tasks
         SET last_done_at = ?, last_done_by = ?, next_due_at = ?, last_reminded_at = NULL, updated_at = ?
         WHERE id = ?
-      `).run(nowIso, actorId, nextDue, nowIso, id);
+      `).run(completedAtIso, actorId, nextDue, nowIso, id);
     } else {
       db.prepare(`
         UPDATE tasks
         SET last_done_at = ?, last_done_by = ?, active = 0, last_reminded_at = NULL, updated_at = ?
         WHERE id = ?
-      `).run(nowIso, actorId, nowIso, id);
+      `).run(completedAtIso, actorId, nowIso, id);
     }
   });
   tx();
 
   const loads30d = getMemberLoads(`${addDays(today, -29)}T00:00:00.000Z`);
   const updated = db.prepare(`${BASE_TASK_SELECT} WHERE t.id = ?`).get(id) as TaskJoinRow;
-  res.json({ task: hydrateTask(updated, today, loads30d) });
+  res.json({ task: hydrateTask(updated, today, loads30d), logId });
 });
 
 router.post('/:id/snooze', (req, res) => {

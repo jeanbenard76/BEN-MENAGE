@@ -168,8 +168,16 @@ export function RecipeModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4">
-      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+      >
         <div className="sticky top-0 bg-white/95 backdrop-blur px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between z-10">
           <h3 className="font-serif-display text-lg font-bold text-[#1F2421]">
             {recipe ? 'Modifier la recette' : 'Nouvelle recette'}

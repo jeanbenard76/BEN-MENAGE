@@ -1,18 +1,63 @@
 import Database from 'better-sqlite3';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { addDays, getTodayDateStr } from './utils/dates.js';
+import { decryptSecret, encryptSecret } from './utils/crypto.js';
 import { seedRecipesIfEmpty, seedThermomixRecipesIfEmpty } from './seedRecipes.js';
 import { seedHomeBookIfEmpty } from './seedHomeBook.js';
 
 const defaultDbPath = path.resolve(process.cwd(), '../data/benmenage.db');
-const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : defaultDbPath;
+export const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : defaultDbPath;
 
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
 export const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL');
+db.pragma('busy_timeout = 5000');
 db.pragma('foreign_keys = ON');
+
+const ENCRYPTED_SETTING_KEYS = new Set([
+  'smtp_pass',
+  'cookidoo_password',
+  'cookidoo_auth_tokens',
+  'energy_api_token',
+]);
+
+let cachedEncryptionKey: string | null = null;
+function getEncryptionSecret(): string {
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 16) {
+    return process.env.JWT_SECRET;
+  }
+  if (cachedEncryptionKey) return cachedEncryptionKey;
+  const row = db.prepare("SELECT value FROM app_settings WHERE key = '_jwt_secret'").get() as
+    | { value: string }
+    | undefined;
+  if (row && row.value.length >= 32) {
+    cachedEncryptionKey = row.value;
+    return row.value;
+  }
+  const generated = crypto.randomBytes(48).toString('hex');
+  db.prepare(
+    "INSERT INTO app_settings (key, value) VALUES ('_jwt_secret', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run(generated);
+  cachedEncryptionKey = generated;
+  return generated;
+}
+
+export function closeDatabase(): void {
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // ignore
+  }
+  try {
+    db.close();
+  } catch {
+    // ignore
+  }
+}
 
 export interface RoomRow {
   id: string;
@@ -202,13 +247,68 @@ export function initDatabase(): void {
       sort_order INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS energy_readings (
+      ts TEXT PRIMARY KEY,
+      date TEXT NOT NULL,
+      hour INTEGER NOT NULL,
+      minute INTEGER NOT NULL,
+      dow INTEGER NOT NULL,
+      kwh REAL NOT NULL,
+      power_w REAL NOT NULL,
+      step_minutes INTEGER NOT NULL DEFAULT 30,
+      source TEXT NOT NULL DEFAULT 'csv'
+    );
+
+    CREATE TABLE IF NOT EXISTS energy_daily (
+      date TEXT PRIMARY KEY,
+      kwh REAL NOT NULL,
+      max_power_va REAL,
+      source TEXT NOT NULL DEFAULT 'csv'
+    );
+
+    CREATE TABLE IF NOT EXISTS energy_tariffs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT UNIQUE,
+      name TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'EDF',
+      type TEXT NOT NULL,
+      power_kva INTEGER NOT NULL DEFAULT 6,
+      subscription_monthly REAL NOT NULL,
+      price_base REAL,
+      price_hp REAL,
+      price_hc REAL,
+      price_tempo_blue_hc REAL,
+      price_tempo_blue_hp REAL,
+      price_tempo_white_hc REAL,
+      price_tempo_white_hp REAL,
+      price_tempo_red_hc REAL,
+      price_tempo_red_hp REAL,
+      price_weekend REAL,
+      hc_ranges TEXT NOT NULL DEFAULT '22:00-06:00',
+      is_current INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      notes TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS energy_tempo_days (
+      date TEXT PRIMARY KEY,
+      color TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tasks_room ON tasks(room_id);
     CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(next_due_at);
+    CREATE INDEX IF NOT EXISTS idx_tasks_active_due ON tasks(active, next_due_at);
     CREATE INDEX IF NOT EXISTS idx_task_logs_task ON task_logs(task_id);
+    CREATE INDEX IF NOT EXISTS idx_task_logs_completed_at ON task_logs(completed_at);
+    CREATE INDEX IF NOT EXISTS idx_task_logs_user_completed ON task_logs(user_id, completed_at);
     CREATE INDEX IF NOT EXISTS idx_shopping_items_list ON shopping_items(list_id);
+    CREATE INDEX IF NOT EXISTS idx_shopping_items_stock_checked ON shopping_items(stock_item_id, checked);
     CREATE INDEX IF NOT EXISTS idx_recipe_ingredients_recipe ON recipe_ingredients(recipe_id);
     CREATE INDEX IF NOT EXISTS idx_home_deadlines_due ON home_deadlines(due_date);
     CREATE INDEX IF NOT EXISTS idx_checklist_items_cl ON checklist_items(checklist_id);
+    CREATE INDEX IF NOT EXISTS idx_email_logs_sent_at ON email_logs(sent_at);
+    CREATE INDEX IF NOT EXISTS idx_energy_readings_date ON energy_readings(date);
+    CREATE INDEX IF NOT EXISTS idx_energy_readings_date_hour ON energy_readings(date, hour);
   `);
 
   migrateRecipesColumns();
@@ -216,6 +316,269 @@ export function initDatabase(): void {
   seedRecipesIfEmpty(db);
   seedThermomixRecipesIfEmpty(db);
   seedHomeBookIfEmpty(db);
+  seedEnergyTariffsIfEmpty();
+}
+
+function seedEnergyTariffsIfEmpty(): void {
+  const hasCurrent =
+    (db.prepare('SELECT COUNT(*) as c FROM energy_tariffs WHERE is_current = 1').get() as { c: number })
+      .c > 0;
+
+  const upsert = db.prepare(`
+    INSERT INTO energy_tariffs (
+      code, name, provider, type, power_kva, subscription_monthly,
+      price_base, price_hp, price_hc,
+      price_tempo_blue_hc, price_tempo_blue_hp,
+      price_tempo_white_hc, price_tempo_white_hp,
+      price_tempo_red_hc, price_tempo_red_hp,
+      price_weekend, hc_ranges, is_current, enabled, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    ON CONFLICT(code) DO UPDATE SET
+      name = excluded.name,
+      provider = excluded.provider,
+      type = excluded.type,
+      power_kva = excluded.power_kva,
+      subscription_monthly = excluded.subscription_monthly,
+      price_base = excluded.price_base,
+      price_hp = excluded.price_hp,
+      price_hc = excluded.price_hc,
+      price_tempo_blue_hc = excluded.price_tempo_blue_hc,
+      price_tempo_blue_hp = excluded.price_tempo_blue_hp,
+      price_tempo_white_hc = excluded.price_tempo_white_hc,
+      price_tempo_white_hp = excluded.price_tempo_white_hp,
+      price_tempo_red_hc = excluded.price_tempo_red_hc,
+      price_tempo_red_hp = excluded.price_tempo_red_hp,
+      price_weekend = excluded.price_weekend,
+      hc_ranges = excluded.hc_ranges,
+      notes = excluded.notes
+  `);
+
+  // Grilles officielles TTC EDF fin 2026 (août / sept / oct 2026 — repère 6 kVA)
+  const tx = db.transaction(() => {
+    upsert.run(
+      'edf_base',
+      'EDF Tarif Bleu — Base',
+      'EDF (TRV)',
+      'base',
+      6,
+      15.86,
+      0.2001,
+      null, null,
+      null, null, null, null, null, null,
+      null,
+      '22:00-06:00',
+      hasCurrent ? 0 : 1,
+      'Tarif réglementé unique 24h/24 (grille août 2026).'
+    );
+    upsert.run(
+      'edf_hphc',
+      'EDF Tarif Bleu — HP / HC',
+      'EDF (TRV)',
+      'hphc',
+      6,
+      15.86,
+      null,
+      0.2142,
+      0.1589,
+      null, null, null, null, null, null,
+      null,
+      '22:00-06:00',
+      0,
+      'Tarif réglementé 8h HC/jour (grille août 2026). Rentable dès ~26 % en HC.'
+    );
+    upsert.run(
+      'edf_tempo',
+      'EDF Tarif Bleu — Tempo',
+      'EDF (TRV)',
+      'tempo',
+      6,
+      15.80,
+      null, null, null,
+      0.1356, 0.1654,
+      0.1536, 0.1921,
+      0.1615, 0.7295,
+      null,
+      '22:00-06:00',
+      0,
+      '300 j Bleus, 43 Blancs, 22 Rouges (grille août 2026). Imbattable si on évite 6h-22h les 22 jours Rouges.'
+    );
+    upsert.run(
+      'edf_zen_online_base',
+      'EDF Zen Online — Base',
+      'EDF Zen',
+      'base',
+      6,
+      15.86,
+      0.1925,
+      null, null,
+      null, null, null, null, null, null,
+      null,
+      '22:00-06:00',
+      0,
+      '100 % en ligne, indexé TRV (-4,7 % sur le kWh HT). Moins cher que le Tarif Bleu Base dès le 1er kWh.'
+    );
+    upsert.run(
+      'edf_zen_online_hphc',
+      'EDF Zen Online — HP / HC',
+      'EDF Zen',
+      'hphc',
+      6,
+      15.86,
+      null,
+      0.2059,
+      0.1531,
+      null, null, null, null, null, null,
+      null,
+      '22:00-06:00',
+      0,
+      '100 % en ligne (-4,7 % HT vs TRV). Rentable vs Zen Online Base dès 25,4 % en Heures Creuses.'
+    );
+    upsert.run(
+      'edf_zen_fixe_base',
+      'EDF Zen Fixe (2 ans) — Base',
+      'EDF Zen',
+      'base',
+      6,
+      15.86,
+      0.2082,
+      null, null,
+      null, null, null, null, null, null,
+      null,
+      '22:00-06:00',
+      0,
+      'Prix du kWh HT bloqué pendant 2 ans (grille oct. 2026). Protège contre une hausse du marché.'
+    );
+    upsert.run(
+      'edf_zen_fixe_hphc',
+      'EDF Zen Fixe (2 ans) — HP / HC',
+      'EDF Zen',
+      'hphc',
+      6,
+      15.86,
+      null,
+      0.2231,
+      0.1650,
+      null, null, null, null, null, null,
+      null,
+      '22:00-06:00',
+      0,
+      'Prix kWh HT bloqué 2 ans en HP/HC (grille oct. 2026).'
+    );
+    upsert.run(
+      'edf_zen_weekend',
+      'EDF Zen Week-End (WE & fériés)',
+      'EDF Zen',
+      'weekend',
+      6,
+      15.86,
+      null,
+      0.2285,
+      null,
+      null, null, null, null, null, null,
+      0.1710,
+      '22:00-06:00',
+      0,
+      '-30 % HT sam., dim. et jours fériés (grille sept. 2026). Surtout rentable si > 60 % de conso le WE.'
+    );
+    upsert.run(
+      'edf_zen_weekend_hc',
+      'EDF Zen Week-End (HC + WE)',
+      'EDF Zen',
+      'weekend_hc',
+      6,
+      15.86,
+      null,
+      0.2359,
+      0.1762,
+      null, null, null, null, null, null,
+      0.1762,
+      '22:00-06:00',
+      0,
+      '-30 % HT le week-end, les jours fériés et en Heures Creuses de semaine (grille sept. 2026).'
+    );
+    upsert.run(
+      'edf_zen_weekend_plus',
+      'EDF Zen Week-End Plus (WE + 1 j choisi)',
+      'EDF Zen',
+      'weekend_plus',
+      6,
+      15.86,
+      null,
+      0.2259,
+      null,
+      null, null, null, null, null, null,
+      0.1691,
+      '22:00-06:00',
+      0,
+      '-30 % HT le week-end, les jours fériés + 1 jour au choix (lun/mer/ven) — grille sept. 2026.'
+    );
+    upsert.run(
+      'edf_zen_weekend_plus_hc',
+      'EDF Zen Week-End Plus (HC + WE + 1 j)',
+      'EDF Zen',
+      'weekend_plus_hc',
+      6,
+      15.86,
+      null,
+      0.2314,
+      0.1731,
+      null, null, null, null, null, null,
+      0.1731,
+      '22:00-06:00',
+      0,
+      '-30 % HT WE + jours fériés + 1 jour au choix + 8h HC les autres jours (grille sept. 2026).'
+    );
+    upsert.run(
+      'edf_zen_flex',
+      'EDF Zen Flex (17h HC + 20 j Sobriété)',
+      'EDF Zen',
+      'zen_flex',
+      6,
+      15.86,
+      null,
+      0.2142,
+      0.1595,
+      null, null,
+      null, null,
+      0.2142, 0.7467,
+      null,
+      '20:00-08:00,13:00-18:00',
+      0,
+      '17h HC/jour (20h-08h + 13h-18h) sur 345 j Éco + 20 j Sobriété hiver (seulement 7h HP : 8h-13h & 18h-20h).'
+    );
+    upsert.run(
+      'marche_base_m10',
+      'Offre Marché — Base (-10 % vs TRV)',
+      'Fournisseur alternatif',
+      'base',
+      6,
+      15.86,
+      0.1801,
+      null, null,
+      null, null, null, null, null, null,
+      null,
+      '22:00-06:00',
+      0,
+      'Repère d’une offre de marché ~10 % sous le TRV (ex. Octopus, Mint, TotalEnergies…).'
+    );
+    upsert.run(
+      'marche_hphc_m10',
+      'Offre Marché — HP / HC (-10 % vs TRV)',
+      'Fournisseur alternatif',
+      'hphc',
+      6,
+      15.86,
+      null,
+      0.1928,
+      0.1430,
+      null, null, null, null, null, null,
+      null,
+      '22:00-06:00',
+      0,
+      'Repère d’une offre de marché HP/HC ~10 % sous le TRV.'
+    );
+  });
+  tx();
 }
 
 function migrateRecipesColumns(): void {
@@ -1016,13 +1379,21 @@ export function getSetting(key: string, fallback = ''): string {
   const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as
     | { value: string }
     | undefined;
-  return row ? row.value : fallback;
+  if (!row) return fallback;
+  if (ENCRYPTED_SETTING_KEYS.has(key) && row.value) {
+    return decryptSecret(row.value, getEncryptionSecret());
+  }
+  return row.value;
 }
 
 export function setSetting(key: string, value: string): void {
+  const toStore =
+    ENCRYPTED_SETTING_KEYS.has(key) && value
+      ? encryptSecret(value, getEncryptionSecret())
+      : value;
   db.prepare(
     'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-  ).run(key, value);
+  ).run(key, toStore);
 }
 
 export function getAllSettings(): Record<string, string> {
@@ -1031,8 +1402,10 @@ export function getAllSettings(): Record<string, string> {
     value: string;
   }>;
   const result: Record<string, string> = {};
+  const secret = getEncryptionSecret();
   for (const r of rows) {
-    result[r.key] = r.value;
+    result[r.key] =
+      ENCRYPTED_SETTING_KEYS.has(r.key) && r.value ? decryptSecret(r.value, secret) : r.value;
   }
   return result;
 }

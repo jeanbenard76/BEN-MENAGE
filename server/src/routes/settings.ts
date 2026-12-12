@@ -1,4 +1,7 @@
 import { Router } from 'express';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
 import { db, getAllSettings, setSetting } from '../db.js';
 import { requireAuth } from '../auth.js';
@@ -64,12 +67,12 @@ const updateSettingsSchema = z.object({
     .string()
     .regex(/^\d{2}:\d{2}$/, 'Format HH:MM requis')
     .optional(),
-  default_grace_days: z.union([z.number().int().min(0).max(30), z.string()]).optional(),
-  reminder_cooldown_days: z.union([z.number().int().min(1).max(30), z.string()]).optional(),
+  default_grace_days: z.coerce.number().int().min(0).max(30).optional(),
+  reminder_cooldown_days: z.coerce.number().int().min(1).max(30).optional(),
   email_include_low_stock: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
   email_mode: z.enum(['shared_digest', 'per_user']).optional(),
   smtp_host: z.string().trim().max(160).optional(),
-  smtp_port: z.union([z.number().int().min(1).max(65535), z.string()]).optional(),
+  smtp_port: z.coerce.number().int().min(1).max(65535).optional(),
   smtp_secure: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
   smtp_user: z.string().trim().max(160).optional(),
   smtp_pass: z.string().max(250).optional(),
@@ -95,10 +98,8 @@ router.put('/', (req, res) => {
 });
 
 router.post('/test-email', async (req, res) => {
-  const targetEmail =
-    typeof req.body?.email === 'string' && req.body.email.includes('@')
-      ? req.body.email.trim()
-      : req.user!.email;
+  const emailCheck = z.string().trim().email().safeParse(req.body?.email);
+  const targetEmail = emailCheck.success ? emailCheck.data : req.user!.email;
 
   try {
     await sendTestEmail(targetEmail);
@@ -106,6 +107,25 @@ router.post('/test-email', async (req, res) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Erreur SMTP inconnue';
     res.status(400).json({ error: `Échec de l’envoi : ${msg}` });
+  }
+});
+
+// Safe hot-backup of the SQLite database (WAL-safe via better-sqlite3 db.backup)
+router.get('/backup', async (_req, res) => {
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const tmpFile = path.join(os.tmpdir(), `benmenage-backup-${Date.now()}.db`);
+  try {
+    await db.backup(tmpFile);
+    res.download(tmpFile, `benmenage-backup-${dateTag}.db`, (err) => {
+      fs.unlink(tmpFile, () => undefined);
+      if (err && !res.headersSent) {
+        res.status(500).json({ error: 'Erreur lors du téléchargement de la sauvegarde.' });
+      }
+    });
+  } catch (err) {
+    fs.unlink(tmpFile, () => undefined);
+    const msg = err instanceof Error ? err.message : 'Erreur backup';
+    res.status(500).json({ error: `Échec de la sauvegarde : ${msg}` });
   }
 });
 

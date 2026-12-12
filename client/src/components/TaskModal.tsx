@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Trash2, X } from 'lucide-react';
 import type { Room, Task, TaskCategory, TaskPriority, User } from '../types';
+import { getLocalTodayDateStr, useModalBehavior } from '../utils/ui';
 
 interface TaskModalProps {
   task: Task | null; // null = create mode
@@ -38,7 +39,7 @@ export function TaskModal({
   const [category, setCategory] = useState<TaskCategory>(task?.category || 'menage');
   const [intervalDays, setIntervalDays] = useState<number>(task ? task.interval_days : 7);
   const [nextDueAt, setNextDueAt] = useState(
-    task?.next_due_at || new Date().toISOString().slice(0, 10)
+    task?.next_due_at || getLocalTodayDateStr()
   );
   const [assignedTo, setAssignedTo] = useState<string>(
     task?.assigned_to ? String(task.assigned_to) : ''
@@ -56,6 +57,7 @@ export function TaskModal({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
+  useModalBehavior(onClose);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -103,8 +105,16 @@ export function TaskModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-[2px] p-0 sm:p-4">
-      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-[2px] p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+      >
         <div className="sticky top-0 bg-white/95 backdrop-blur px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between z-10">
           <h3 className="font-serif-display text-lg font-bold text-[#1F2421]">
             {task ? 'Modifier la tâche' : 'Nouvelle tâche'}

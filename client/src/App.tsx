@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api/client';
 import type {
   HomeBookData,
@@ -10,6 +10,7 @@ import type {
   StockItem,
   Summary,
   Task,
+  ToastAction,
   User,
 } from './types';
 import { Layout } from './components/Layout';
@@ -17,23 +18,74 @@ import { TaskModal } from './components/TaskModal';
 import { SetupPage } from './pages/SetupPage';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { FloorPlanPage } from './pages/FloorPlanPage';
-import { TasksPage } from './pages/TasksPage';
-import { HistoryPage } from './pages/HistoryPage';
-import { RecipesPage } from './pages/RecipesPage';
-import { ShoppingPage } from './pages/ShoppingPage';
-import { StocksPage } from './pages/StocksPage';
-import { HomeBookPage } from './pages/HomeBookPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+// Lazy-loaded pages for faster initial bundle & navigation
+const FloorPlanPage = lazy(() =>
+  import('./pages/FloorPlanPage').then((m) => ({ default: m.FloorPlanPage }))
+);
+const TasksPage = lazy(() =>
+  import('./pages/TasksPage').then((m) => ({ default: m.TasksPage }))
+);
+const HistoryPage = lazy(() =>
+  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const RecipesPage = lazy(() =>
+  import('./pages/RecipesPage').then((m) => ({ default: m.RecipesPage }))
+);
+const ShoppingPage = lazy(() =>
+  import('./pages/ShoppingPage').then((m) => ({ default: m.ShoppingPage }))
+);
+const StocksPage = lazy(() =>
+  import('./pages/StocksPage').then((m) => ({ default: m.StocksPage }))
+);
+const HomeBookPage = lazy(() =>
+  import('./pages/HomeBookPage').then((m) => ({ default: m.HomeBookPage }))
+);
+const EnergyPage = lazy(() =>
+  import('./pages/EnergyPage').then((m) => ({ default: m.EnergyPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+
+const VALID_TABS: NavTab[] = [
+  'dashboard',
+  'plan',
+  'tasks',
+  'history',
+  'recipes',
+  'shopping',
+  'stocks',
+  'homebook',
+  'energy',
+  'settings',
+];
+
+function parseHashRoute(): { tab: NavTab; roomId?: string } {
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  if (!raw) return { tab: 'dashboard' };
+  const [tabPart, queryPart] = raw.split('?');
+  const tab = VALID_TABS.includes(tabPart as NavTab) ? (tabPart as NavTab) : 'dashboard';
+  const params = new URLSearchParams(queryPart || '');
+  const roomId = params.get('room') || undefined;
+  return { tab, roomId };
+}
+
+function buildHashRoute(tab: NavTab, roomId?: string): string {
+  if (tab === 'plan' && roomId) return `#plan?room=${encodeURIComponent(roomId)}`;
+  return `#${tab}`;
+}
 
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [householdName, setHouseholdName] = useState('Chez Ben');
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [selectedRoomId, setSelectedRoomId] = useState<string>('cuisine');
+  const initialRoute = parseHashRoute();
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(initialRoute.roomId || 'cuisine');
 
   // Shared domain state
   const [users, setUsers] = useState<User[]>([]);
@@ -55,13 +107,70 @@ export default function App() {
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [modalDefaultRoom, setModalDefaultRoom] = useState<string | undefined>(undefined);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; action?: ToastAction } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 3400);
+  const showToast = useCallback((msg: string, action?: ToastAction) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ msg, action });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, action ? 5500 : 3400);
+  }, []);
+
+  // Targeted refresh functions to avoid 8-request fan-out on every micro-click
+  const refreshTasks = useCallback(async () => {
+    const [tasksRes, summaryRes] = await Promise.all([api.getTasks(), api.getSummary()]);
+    setTasks(tasksRes.tasks);
+    setSummary(summaryRes);
+  }, []);
+
+  const refreshShopping = useCallback(async () => {
+    const [shoppingRes, summaryRes, stocksRes] = await Promise.all([
+      api.getShopping(),
+      api.getSummary(),
+      api.getStocks(),
+    ]);
+    setShoppingLists(shoppingRes.lists);
+    setShoppingItems(shoppingRes.items);
+    setSummary(summaryRes);
+    setStocks(stocksRes.items);
+  }, []);
+
+  const refreshStocks = useCallback(async () => {
+    const [stocksRes, shoppingRes, summaryRes] = await Promise.all([
+      api.getStocks(),
+      api.getShopping(),
+      api.getSummary(),
+    ]);
+    setStocks(stocksRes.items);
+    setShoppingLists(shoppingRes.lists);
+    setShoppingItems(shoppingRes.items);
+    setSummary(summaryRes);
+  }, []);
+
+  const refreshRecipes = useCallback(async () => {
+    const [recipesRes, shoppingRes] = await Promise.all([api.getRecipes(), api.getShopping()]);
+    setRecipes(recipesRes.recipes);
+    setDefaultServings(recipesRes.defaultServings);
+    setShoppingLists(shoppingRes.lists);
+    setShoppingItems(shoppingRes.items);
+  }, []);
+
+  const refreshHomeBook = useCallback(async () => {
+    const [homeBookRes, summaryRes] = await Promise.all([api.getHomeBook(), api.getSummary()]);
+    setHomeBook(homeBookRes);
+    setSummary(summaryRes);
+  }, []);
+
+  const refreshUsers = useCallback(async () => {
+    const [usersRes, authRes] = await Promise.all([api.getUsers(), api.getAuthStatus()]);
+    setUsers(usersRes.users);
+    if (authRes.user) setUser(authRes.user);
+    if (authRes.householdName) setHouseholdName(authRes.householdName);
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -95,11 +204,27 @@ export default function App() {
       setRecipes(recipesRes.recipes);
       setDefaultServings(recipesRes.defaultServings);
       setHomeBook(homeBookRes);
+      setLoadError(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setUser(null);
+      } else {
+        setLoadError(
+          err instanceof Error ? err.message : 'Impossible de joindre le serveur Ben’Ménage.'
+        );
       }
     }
+  }, []);
+
+  // Sync URL hash <-> activeTab (enables browser/Android Back button & refresh persistence)
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHashRoute();
+      setActiveTab(parsed.tab);
+      if (parsed.roomId) setSelectedRoomId(parsed.roomId);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   // Initial auth check
@@ -117,40 +242,122 @@ export default function App() {
       .finally(() => setBooting(false));
   }, []);
 
-  // Load household data once authenticated + gentle auto-refresh
+  // Load household data once authenticated + real-time SSE + visibility-aware fallback polling
   useEffect(() => {
     if (!user) return;
     refreshAll();
-    const onFocus = () => refreshAll();
-    window.addEventListener('focus', onFocus);
-    const timer = window.setInterval(refreshAll, 30000);
+
+    // Real-time Server-Sent Events stream for instant couple sync
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource('/api/events');
+      es.addEventListener('change', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as { topic?: string };
+          const topic = data.topic;
+          if (topic === 'shopping') void refreshShopping().catch(() => undefined);
+          else if (topic === 'tasks') void refreshTasks().catch(() => undefined);
+          else if (topic === 'stocks') void refreshStocks().catch(() => undefined);
+          else if (topic === 'recipes') void refreshRecipes().catch(() => undefined);
+          else if (topic === 'homebook') void refreshHomeBook().catch(() => undefined);
+          else if (topic === 'settings') void refreshUsers().catch(() => undefined);
+        } catch {
+          // ignore malformed SSE event
+        }
+      });
+    } catch {
+      // Fallback to polling if EventSource unavailable
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshAll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // Gentle fallback poll every 60s ONLY when tab is visible
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        void refreshAll();
+      }
+    }, 60000);
+
     return () => {
-      window.removeEventListener('focus', onFocus);
+      es?.close();
+      document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(timer);
     };
-  }, [user, refreshAll]);
+  }, [
+    user,
+    refreshAll,
+    refreshShopping,
+    refreshTasks,
+    refreshStocks,
+    refreshRecipes,
+    refreshHomeBook,
+    refreshUsers,
+  ]);
 
   function handleNavigate(tab: NavTab, roomId?: string) {
     if (roomId) setSelectedRoomId(roomId);
     setActiveTab(tab);
+    const nextHash = buildHashRoute(tab, roomId);
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash;
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function handleSelectRoom(roomId: string) {
+    setSelectedRoomId(roomId);
+    if (activeTab === 'plan') {
+      const nextHash = buildHashRoute('plan', roomId);
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, '', nextHash);
+      }
+    }
+  }
+
   async function handleCompleteTask(task: Task, doneByUserId?: number) {
+    // Optimistic update for snappy feel
+    const prevTasks = tasks;
+    setTasks((cur) =>
+      cur.map((t) => (t.id === task.id ? { ...t, status: 'ok', days_until_due: Math.max(1, t.interval_days) } : t))
+    );
     try {
-      await api.completeTask(task.id, doneByUserId ? { user_id: doneByUserId } : undefined);
-      showToast(`« ${task.title} » validée !`);
-      await refreshAll();
+      const res = await api.completeTask(task.id, doneByUserId ? { user_id: doneByUserId } : undefined);
+      setTasks((cur) => cur.map((t) => (t.id === task.id ? res.task : t)));
+      showToast(
+        `« ${task.title} » validée !`,
+        res.logId
+          ? {
+              label: 'Annuler',
+              onClick: async () => {
+                try {
+                  await api.deleteTaskLog(res.logId!);
+                  showToast('Validation annulée.');
+                  await refreshTasks();
+                } catch {
+                  showToast('Impossible d’annuler.');
+                }
+              },
+            }
+          : undefined
+      );
+      await refreshTasks();
     } catch (err) {
+      setTasks(prevTasks);
       showToast(err instanceof Error ? err.message : 'Erreur lors de la validation');
     }
   }
 
   async function handleSnoozeTask(task: Task, days: number) {
     try {
-      await api.snoozeTask(task.id, days);
-      showToast(`« ${task.title} » reportée de ${days} jours.`);
-      await refreshAll();
+      const res = await api.snoozeTask(task.id, days);
+      setTasks((cur) => cur.map((t) => (t.id === task.id ? res.task : t)));
+      showToast(`« ${task.title} » reportée de ${days} jour${days > 1 ? 's' : ''}.`);
+      await refreshTasks();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erreur lors du report');
     }
@@ -176,22 +383,24 @@ export default function App() {
       await api.createTask(payload);
       showToast('Nouvelle tâche créée !');
     }
-    await refreshAll();
+    await refreshTasks();
   }
 
   async function handleDeleteTask(id: number) {
     await api.deleteTask(id);
     showToast('Tâche supprimée.');
-    await refreshAll();
+    await refreshTasks();
   }
 
   async function handleDefaultServingsChange(servings: number) {
+    const prev = defaultServings;
     setDefaultServings(servings);
     try {
       const res = await api.setDefaultServings(servings);
       setDefaultServings(res.defaultServings);
     } catch {
-      // keep optimistic value
+      setDefaultServings(prev);
+      showToast('Impossible de sauvegarder le nombre de personnes.');
     }
   }
 
@@ -199,6 +408,7 @@ export default function App() {
     await api.logout();
     setUser(null);
     setActiveTab('dashboard');
+    window.location.hash = '#dashboard';
   }
 
   if (booting) {
@@ -241,6 +451,13 @@ export default function App() {
   const lowStockCount = summary?.lowStockCount ?? 0;
   const upcomingDeadlinesCount = summary?.upcomingDeadlinesCount ?? 0;
 
+  const pageFallback = (
+    <div className="py-16 flex flex-col items-center justify-center text-[#6B746E] gap-2">
+      <div className="w-7 h-7 rounded-lg border-2 border-[#3D7A5E] border-t-transparent animate-spin" />
+      <span className="text-xs">Chargement…</span>
+    </div>
+  );
+
   return (
     <Layout
       activeTab={activeTab}
@@ -254,101 +471,121 @@ export default function App() {
       upcomingDeadlinesCount={upcomingDeadlinesCount}
       onLogout={handleLogout}
     >
-      {activeTab === 'dashboard' && summary && (
-        <DashboardPage
-          user={user}
-          users={users}
-          rooms={rooms}
-          tasks={tasks}
-          summary={summary}
-          onNavigate={handleNavigate}
-          onCompleteTask={handleCompleteTask}
-          onSnoozeTask={handleSnoozeTask}
-          onEditTask={handleOpenEditTask}
-          onCreateTask={handleOpenCreateTask}
-        />
+      {loadError && (
+        <div className="mb-4 px-4 py-3 rounded-2xl bg-[#FDECEC] border border-[#F5C2C2] text-[#9A2C2C] text-xs sm:text-sm flex items-center justify-between gap-3">
+          <span>Connexion au serveur interrompue : {loadError}</span>
+          <button
+            type="button"
+            onClick={() => void refreshAll()}
+            className="shrink-0 px-3 py-1.5 rounded-lg bg-white text-[#9A2C2C] font-semibold border border-[#F5C2C2] hover:bg-[#FFF5F5] cursor-pointer"
+          >
+            Réessayer
+          </button>
+        </div>
       )}
 
-      {activeTab === 'plan' && (
-        <FloorPlanPage
-          rooms={rooms}
-          tasks={tasks}
-          users={users}
-          selectedRoomId={selectedRoomId}
-          onSelectRoom={setSelectedRoomId}
-          onCompleteTask={handleCompleteTask}
-          onSnoozeTask={handleSnoozeTask}
-          onEditTask={handleOpenEditTask}
-          onCreateTask={handleOpenCreateTask}
-        />
-      )}
+      {activeTab === 'dashboard' &&
+        (summary ? (
+          <DashboardPage
+            user={user}
+            users={users}
+            rooms={rooms}
+            tasks={tasks}
+            summary={summary}
+            onNavigate={handleNavigate}
+            onCompleteTask={handleCompleteTask}
+            onSnoozeTask={handleSnoozeTask}
+            onEditTask={handleOpenEditTask}
+            onCreateTask={handleOpenCreateTask}
+          />
+        ) : (
+          pageFallback
+        ))}
 
-      {activeTab === 'tasks' && (
-        <TasksPage
-          rooms={rooms}
-          tasks={tasks}
-          users={users}
-          onCompleteTask={handleCompleteTask}
-          onSnoozeTask={handleSnoozeTask}
-          onEditTask={handleOpenEditTask}
-          onCreateTask={handleOpenCreateTask}
-        />
-      )}
+      <Suspense fallback={pageFallback}>
+        {activeTab === 'plan' && (
+          <FloorPlanPage
+            rooms={rooms}
+            tasks={tasks}
+            users={users}
+            selectedRoomId={selectedRoomId}
+            onSelectRoom={handleSelectRoom}
+            onCompleteTask={handleCompleteTask}
+            onSnoozeTask={handleSnoozeTask}
+            onEditTask={handleOpenEditTask}
+            onCreateTask={handleOpenCreateTask}
+          />
+        )}
 
-      {activeTab === 'history' && (
-        <HistoryPage
-          users={users}
-          rooms={rooms}
-          onDataChanged={refreshAll}
-          onToast={showToast}
-        />
-      )}
+        {activeTab === 'tasks' && (
+          <TasksPage
+            rooms={rooms}
+            tasks={tasks}
+            users={users}
+            onCompleteTask={handleCompleteTask}
+            onSnoozeTask={handleSnoozeTask}
+            onEditTask={handleOpenEditTask}
+            onCreateTask={handleOpenCreateTask}
+          />
+        )}
 
-      {activeTab === 'recipes' && (
-        <RecipesPage
-          recipes={recipes}
-          defaultServings={defaultServings}
-          shoppingLists={shoppingLists}
-          stocks={stocks}
-          onRefresh={refreshAll}
-          onDefaultServingsChange={handleDefaultServingsChange}
-          onGoToShopping={() => handleNavigate('shopping')}
-          onGoToSettings={() => handleNavigate('settings')}
-          onToast={showToast}
-        />
-      )}
+        {activeTab === 'history' && (
+          <HistoryPage
+            users={users}
+            rooms={rooms}
+            onDataChanged={refreshTasks}
+            onToast={showToast}
+          />
+        )}
 
-      {activeTab === 'shopping' && (
-        <ShoppingPage
-          lists={shoppingLists}
-          items={shoppingItems}
-          onRefresh={refreshAll}
-          onToast={showToast}
-        />
-      )}
+        {activeTab === 'recipes' && (
+          <RecipesPage
+            recipes={recipes}
+            defaultServings={defaultServings}
+            shoppingLists={shoppingLists}
+            stocks={stocks}
+            onRefresh={refreshRecipes}
+            onDefaultServingsChange={handleDefaultServingsChange}
+            onGoToShopping={() => handleNavigate('shopping')}
+            onGoToSettings={() => handleNavigate('settings')}
+            onToast={showToast}
+          />
+        )}
 
-      {activeTab === 'stocks' && (
-        <StocksPage
-          items={stocks}
-          rooms={rooms}
-          onRefresh={refreshAll}
-          onToast={showToast}
-        />
-      )}
+        {activeTab === 'shopping' && (
+          <ShoppingPage
+            lists={shoppingLists}
+            items={shoppingItems}
+            onRefresh={refreshShopping}
+            onToast={showToast}
+          />
+        )}
 
-      {activeTab === 'homebook' && (
-        <HomeBookPage data={homeBook} onRefresh={refreshAll} onToast={showToast} />
-      )}
+        {activeTab === 'stocks' && (
+          <StocksPage
+            items={stocks}
+            rooms={rooms}
+            onRefresh={refreshStocks}
+            onToast={showToast}
+          />
+        )}
 
-      {activeTab === 'settings' && (
-        <SettingsPage
-          currentUser={user}
-          users={users}
-          onUsersChanged={refreshAll}
-          onHouseholdNameChanged={setHouseholdName}
-          onToast={showToast}
-        />
-      )}
+        {activeTab === 'homebook' && (
+          <HomeBookPage data={homeBook} onRefresh={refreshHomeBook} onToast={showToast} />
+        )}
+
+        {activeTab === 'energy' && <EnergyPage onToast={showToast} />}
+
+        {activeTab === 'settings' && (
+          <SettingsPage
+            currentUser={user}
+            users={users}
+            onUsersChanged={refreshUsers}
+            onHouseholdNameChanged={setHouseholdName}
+            onToast={showToast}
+          />
+        )}
+      </Suspense>
 
       {/* Task create / edit modal */}
       {taskModalOpen && (
@@ -363,10 +600,27 @@ export default function App() {
         />
       )}
 
-      {/* Subtle toast feedback */}
+      {/* Subtle toast feedback with optional Undo action */}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 bg-[#1F2421] text-white text-xs sm:text-sm font-medium px-4 py-3 rounded-xl shadow-lg max-w-sm">
-          {toast}
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 bg-[#1F2421] text-white text-xs sm:text-sm font-medium px-4 py-3 rounded-xl shadow-lg max-w-sm flex items-center gap-3"
+        >
+          <span className="flex-1">{toast.msg}</span>
+          {toast.action && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toast.action?.onClick;
+                setToast(null);
+                fn?.();
+              }}
+              className="shrink-0 px-2.5 py-1 rounded-lg bg-[#3D7A5E] hover:bg-[#2F634B] text-white text-xs font-bold cursor-pointer transition"
+            >
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
     </Layout>

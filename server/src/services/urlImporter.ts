@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises';
 import net from 'node:net';
 import {
   detectThermomixContent,
@@ -24,29 +25,89 @@ export interface ImportedRecipePreview {
   warning?: string;
 }
 
-function isBlockedHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (
-    lower === 'localhost' ||
-    lower === '0.0.0.0' ||
-    lower.endsWith('.local') ||
-    lower.endsWith('.internal')
-  ) {
-    return true;
-  }
-  if (net.isIPv4(lower)) {
-    const parts = lower.split('.').map(Number);
+function isBlockedIp(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, '').toLowerCase();
+  if (net.isIPv4(clean)) {
+    const parts = clean.split('.').map(Number);
     if (parts[0] === 10 || parts[0] === 127 || parts[0] === 0) return true;
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true; // CGNAT
     if (parts[0] === 169 && parts[1] === 254) return true;
     if (parts[0] === 192 && parts[1] === 168) return true;
     if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    return false;
   }
-  if (net.isIPv6(lower)) {
-    if (lower === '::1' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80')) {
+  if (net.isIPv6(clean)) {
+    if (clean === '::1' || clean === '::' || clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80')) {
       return true;
     }
+    if (clean.startsWith('::ffff:')) {
+      return isBlockedIp(clean.slice(7));
+    }
+    return false;
   }
   return false;
+}
+
+function isBlockedHost(hostname: string): boolean {
+  const lower = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    !lower ||
+    lower === 'localhost' ||
+    lower === '0.0.0.0' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal') ||
+    !lower.includes('.') // blocks single-label Docker service names like http://redis:6379
+  ) {
+    return true;
+  }
+  return isBlockedIp(lower);
+}
+
+async function assertSafeUrl(urlObj: URL): Promise<void> {
+  if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') {
+    throw new Error('Seules les URL http:// et https:// sont acceptées.');
+  }
+  if (isBlockedHost(urlObj.hostname)) {
+    throw new Error('Adresse locale ou privée non autorisée.');
+  }
+  const cleanHost = urlObj.hostname.replace(/^\[|\]$/g, '');
+  if (!net.isIP(cleanHost)) {
+    try {
+      const records = await dns.lookup(cleanHost, { all: true });
+      if (records.some((r) => isBlockedIp(r.address))) {
+        throw new Error('Adresse résolue vers un réseau privé non autorisée.');
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('non autorisée')) throw err;
+      // Let fetch handle ENOTFOUND cleanly
+    }
+  }
+}
+
+const MAX_RESPONSE_BYTES = 3 * 1024 * 1024; // 3 MB cap
+
+async function readTextWithLimit(res: Response, maxBytes: number): Promise<string> {
+  const contentLen = Number(res.headers.get('content-length') || '0');
+  if (contentLen > maxBytes) {
+    throw new Error('La page distante est trop volumineuse (> 3 Mo).');
+  }
+  if (!res.body) return res.text();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        reader.cancel().catch(() => undefined);
+        throw new Error('La page distante dépasse la limite de 3 Mo.');
+      }
+      chunks.push(value);
+    }
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
 }
 
 function decodeHtmlEntities(str: string): string {
@@ -188,32 +249,39 @@ export async function importRecipeFromUrl(rawUrl: string): Promise<ImportedRecip
     throw new Error('URL invalide. Vérifie qu’elle commence bien par https://');
   }
 
-  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-    throw new Error('Seules les URL http:// et https:// sont acceptées.');
-  }
-  if (isBlockedHost(parsedUrl.hostname)) {
-    throw new Error('Adresse locale ou privée non autorisée.');
-  }
+  await assertSafeUrl(parsedUrl);
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
 
   let html: string;
   try {
-    const res = await fetch(parsedUrl.toString(), {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.5',
-      },
-    });
-    if (!res.ok) {
-      throw new Error(`Le site a répondu HTTP ${res.status}.`);
+    let currentUrl = parsedUrl;
+    let res: Response | null = null;
+    for (let hop = 0; hop < 5; hop++) {
+      await assertSafeUrl(currentUrl);
+      res = await fetch(currentUrl.toString(), {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.5',
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) break;
+        currentUrl = new URL(loc, currentUrl);
+        continue;
+      }
+      break;
     }
-    html = await res.text();
+    if (!res || !res.ok) {
+      throw new Error(`Le site a répondu HTTP ${res?.status ?? 'inconnu'}.`);
+    }
+    html = await readTextWithLimit(res, MAX_RESPONSE_BYTES);
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error(

@@ -66,11 +66,30 @@ const KEYWORD_RULES: Array<[string, string[]]> = [
   ],
 ];
 
+const SPECIFIC_OVERRIDES: Array<[string, string[]]> = [
+  ['Épicerie salée', ['lait de coco', 'tomates concassées', 'tomate concassée', 'concentré de tomate', 'coulis de tomate', 'purée de tomate', 'sauce tomate', 'noix de muscade']],
+  ['Boissons', ['lait d’avoine', "lait d'avoine", 'lait végétal', 'lait vegetal', 'lait d’amande', "lait d'amande", 'lait de soja', 'jus de citron']],
+  ['Viande & Poisson', ['noix de saint-jacques', 'saint-jacques', 'volaille', 'caille']],
+];
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesKeyword(lower: string, kw: string): boolean {
+  // Use French-aware word-start boundary so "ail" doesn't match "volaille" or "caille"
+  const re = new RegExp(`(^|[^a-zà-ÿœæ])${escapeRegex(kw)}`, 'i');
+  return re.test(lower);
+}
+
 export function guessCategoryFr(itemName: string): string {
   const lower = itemName.toLowerCase().trim();
   if (!lower) return 'Épicerie salée';
+  for (const [cat, keywords] of SPECIFIC_OVERRIDES) {
+    if (keywords.some((kw) => matchesKeyword(lower, kw))) return cat;
+  }
   for (const [cat, keywords] of KEYWORD_RULES) {
-    if (keywords.some((kw) => lower.includes(kw))) return cat;
+    if (keywords.some((kw) => matchesKeyword(lower, kw))) return cat;
   }
   return 'Épicerie salée';
 }

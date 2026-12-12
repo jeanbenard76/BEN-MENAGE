@@ -2,7 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   Bell,
   CheckCircle2,
+  Database,
+  Download,
   Mail,
+  Pencil,
   Save,
   Send,
   ShieldCheck,
@@ -62,6 +65,44 @@ export function SettingsPage({
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newColor, setNewColor] = useState('#D97742');
+
+  // Inline user profile / password editor
+  const [editingUserId, setEditingUserId] = useState<number | null>(null);
+  const [editUserName, setEditUserName] = useState('');
+  const [editUserEmail, setEditUserEmail] = useState('');
+  const [editUserPassword, setEditUserPassword] = useState('');
+  const [editUserColor, setEditUserColor] = useState(AVATAR_COLORS[0]);
+  const [savingUserEdit, setSavingUserEdit] = useState(false);
+
+  function startEditUser(u: User) {
+    setEditingUserId(u.id);
+    setEditUserName(u.name);
+    setEditUserEmail(u.email);
+    setEditUserPassword('');
+    setEditUserColor(u.avatar_color);
+  }
+
+  async function handleSaveUserEdit(e: FormEvent, u: User) {
+    e.preventDefault();
+    if (!editUserName.trim() || !editUserEmail.trim()) return;
+    setSavingUserEdit(true);
+    try {
+      await api.updateUser(u.id, {
+        name: editUserName.trim(),
+        email: editUserEmail.trim(),
+        avatarColor: editUserColor,
+        ...(editUserPassword.trim().length >= 4 ? { password: editUserPassword.trim() } : {}),
+      });
+      setEditingUserId(null);
+      setEditUserPassword('');
+      await onUsersChanged();
+      onToast(`Profil de ${editUserName.trim()} mis à jour !`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur mise à jour profil');
+    } finally {
+      setSavingUserEdit(false);
+    }
+  }
 
   async function loadSettings() {
     setLoading(true);
@@ -850,50 +891,154 @@ export function SettingsPage({
 
         <div className="divide-y divide-[#F4F0EA]">
           {users.map((u) => (
-            <div key={u.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div
-                  className="w-9 h-9 rounded-full text-white text-xs font-bold flex items-center justify-center"
-                  style={{ backgroundColor: u.avatar_color }}
-                >
-                  {getInitials(u.name)}
-                </div>
-                <div>
-                  <div className="text-sm font-semibold text-[#1F2421]">
-                    {u.name}{' '}
-                    {u.id === currentUser.id && (
-                      <span className="text-[11px] font-normal text-[#3D7A5E]">(toi)</span>
-                    )}
+            <div key={u.id} className="py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div
+                    className="w-9 h-9 rounded-full text-white text-xs font-bold flex items-center justify-center"
+                    style={{ backgroundColor: u.avatar_color }}
+                  >
+                    {getInitials(u.name)}
                   </div>
-                  <div className="text-xs text-[#6B746E]">{u.email}</div>
+                  <div>
+                    <div className="text-sm font-semibold text-[#1F2421]">
+                      {u.name}{' '}
+                      {u.id === currentUser.id && (
+                        <span className="text-[11px] font-normal text-[#3D7A5E]">(toi)</span>
+                      )}
+                    </div>
+                    <div className="text-xs text-[#6B746E]">{u.email}</div>
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex items-center gap-3">
-                <label className="inline-flex items-center gap-2 text-xs text-[#4C554F] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(u.receive_emails)}
-                    onChange={() => handleToggleUserEmail(u)}
-                    className="w-4 h-4 accent-[#3D7A5E]"
-                  />
-                  Recevoir les rappels
-                </label>
+                <div className="flex items-center gap-2.5">
+                  <label className="inline-flex items-center gap-2 text-xs text-[#4C554F] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(u.receive_emails)}
+                      onChange={() => handleToggleUserEmail(u)}
+                      className="w-4 h-4 accent-[#3D7A5E]"
+                    />
+                    Recevoir les rappels
+                  </label>
 
-                {u.id !== currentUser.id && users.length > 1 && (
                   <button
                     type="button"
-                    onClick={() => handleDeleteUser(u)}
-                    className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
-                    title="Supprimer ce membre"
+                    onClick={() =>
+                      editingUserId === u.id ? setEditingUserId(null) : startEditUser(u)
+                    }
+                    className="p-1.5 rounded-lg text-[#6B746E] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] cursor-pointer"
+                    title="Modifier le profil / mot de passe"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Pencil className="w-4 h-4" />
                   </button>
-                )}
+
+                  {u.id !== currentUser.id && users.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteUser(u)}
+                      className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
+                      title="Supprimer ce membre"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {editingUserId === u.id && (
+                <form
+                  onSubmit={(e) => void handleSaveUserEdit(e, u)}
+                  className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] space-y-3"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      value={editUserName}
+                      onChange={(e) => setEditUserName(e.target.value)}
+                      placeholder="Prénom"
+                      className="px-3 py-2 rounded-xl border border-[#DDD6CC] bg-white text-sm"
+                      required
+                    />
+                    <input
+                      type="email"
+                      value={editUserEmail}
+                      onChange={(e) => setEditUserEmail(e.target.value)}
+                      placeholder="Email"
+                      className="px-3 py-2 rounded-xl border border-[#DDD6CC] bg-white text-sm"
+                      required
+                    />
+                    <input
+                      type="password"
+                      value={editUserPassword}
+                      onChange={(e) => setEditUserPassword(e.target.value)}
+                      placeholder="Nouveau mot de passe (optionnel)"
+                      className="px-3 py-2 rounded-xl border border-[#DDD6CC] bg-white text-sm"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-[#6B746E] mr-1">Couleur :</span>
+                      {AVATAR_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setEditUserColor(c)}
+                          className={`w-6 h-6 rounded-full cursor-pointer transition ${
+                            editUserColor === c ? 'ring-2 ring-offset-2 ring-[#1F2421]' : ''
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingUserId(null)}
+                        className="px-3 py-1.5 rounded-lg text-xs text-[#6B746E] cursor-pointer"
+                      >
+                        Annuler
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingUserEdit}
+                        className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-[#3D7A5E] text-white cursor-pointer disabled:opacity-50"
+                      >
+                        {savingUserEdit ? 'Enregistrement…' : 'Enregistrer'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
             </div>
           ))}
         </div>
+      </section>
+
+      {/* Safe SQLite hot-backup section */}
+      <section className="bg-white rounded-2xl border border-[#EAE4DC] p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#EEF5F1] text-[#3D7A5E] flex items-center justify-center shrink-0">
+            <Database className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="font-serif-display text-lg font-bold text-[#1F2421]">
+              Sauvegarde des données
+            </h2>
+            <p className="text-xs text-[#6B746E] mt-0.5">
+              Télécharge une copie cohérente à chaud (SQLite WAL-safe) de toutes tes tâches,
+              recettes, courses, carnet et données énergie.
+            </p>
+          </div>
+        </div>
+        <a
+          href="/api/settings/backup"
+          download
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F2421] hover:bg-[#313834] text-white text-xs font-semibold transition"
+        >
+          <Download className="w-4 h-4" />
+          Télécharger la base (.db)
+        </a>
       </section>
     </div>
   );

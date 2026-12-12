@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAuth } from '../auth.js';
-import { diffDays, getTodayDateStr } from '../utils/dates.js';
+import { addMonthsSafe, diffDays, getTodayDateStr } from '../utils/dates.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -26,12 +26,7 @@ interface DeadlineRow {
 }
 
 function addMonths(dateStr: string, months: number): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1 + months, d));
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getUTCDate()).padStart(2, '0');
-  return `${yy}-${mm}-${dd}`;
+  return addMonthsSafe(dateStr, months);
 }
 
 function hydrateDeadline(row: DeadlineRow, today: string) {

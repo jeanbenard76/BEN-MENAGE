@@ -126,7 +126,9 @@ export function ThermomixHubModal({
       setPasteText('');
       onClose();
     } catch (err) {
-      setUrlError(err instanceof Error ? err.message : 'Erreur d’import');
+      const msg = err instanceof Error ? err.message : 'Erreur d’import';
+      if (tab === 'text') setPasteError(msg);
+      else setUrlError(msg);
     } finally {
       setSavingPreview(false);
     }

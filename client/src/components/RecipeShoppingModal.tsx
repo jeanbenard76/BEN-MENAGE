@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Minus, PackageCheck, Plus, ShoppingCart, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { Recipe, ShoppingList, StockItem } from '../types';
 import { CATEGORY_EMOJI } from '../utils/categories';
 import { aggregateRecipesForShopping } from '../utils/recipes';
+import { useModalBehavior } from '../utils/ui';
 
 interface RecipeShoppingModalProps {
   entries: Array<{ recipe: Recipe; servings: number }>;
@@ -23,10 +24,17 @@ export function RecipeShoppingModal({
   onAdded,
 }: RecipeShoppingModalProps) {
   const [entries, setEntries] = useState(initialEntries);
-  const [targetListId, setTargetListId] = useState<number>(shoppingLists[0]?.id || 1);
+  const [targetListId, setTargetListId] = useState<number>(shoppingLists[0]?.id || 0);
   const [clearMenuAfter, setClearMenuAfter] = useState(fromMenu);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  useModalBehavior(onClose);
+
+  useEffect(() => {
+    if (shoppingLists.length > 0 && !shoppingLists.some((l) => l.id === targetListId)) {
+      setTargetListId(shoppingLists[0].id);
+    }
+  }, [shoppingLists, targetListId]);
 
   const aggregated = useMemo(
     () => aggregateRecipesForShopping(entries, stocks),
