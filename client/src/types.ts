@@ -477,6 +477,7 @@ export type NavTab =
   | 'shopping'
   | 'stocks'
   | 'homebook'
+  | 'furnishing'
   | 'energy'
   | 'settings';
 
@@ -640,4 +641,69 @@ export interface EnergyApiConfig {
   prm: string;
   tokenConfigured: boolean;
   hcRanges: string;
+}
+
+export type FurnishingCategory =
+  | 'canape'
+  | 'fauteuil'
+  | 'table_basse'
+  | 'meuble_tv'
+  | 'table'
+  | 'chaises'
+  | 'rangement'
+  | 'lit'
+  | 'bureau'
+  | 'luminaire'
+  | 'tapis'
+  | 'deco';
+
+export type FurnishingStatus = 'idea' | 'shortlist' | 'chosen' | 'bought' | 'rejected';
+export type FurnishingCornerSide = '' | 'gauche' | 'droite' | 'reversible' | 'panoramique';
+
+export interface FurnishingItem {
+  id: number;
+  title: string;
+  category: FurnishingCategory;
+  room_id: string | null;
+  room_name?: string | null;
+  url: string;
+  image_url: string;
+  store: string;
+  price: number | null;
+  length_cm: number | null;
+  depth_cm: number | null;
+  height_cm: number | null;
+  is_corner: boolean;
+  corner_side: FurnishingCornerSide;
+  color_material: string;
+  status: FurnishingStatus;
+  is_favorite: boolean;
+  notes: string;
+  added_by: number | null;
+  added_by_name?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FurnishingConstraint {
+  max_length_cm: number | null;
+  max_depth_cm: number | null;
+  max_height_cm: number | null;
+  max_price: number | null;
+}
+
+export interface ImportedFurnishingPreview {
+  title: string;
+  url: string;
+  image_url: string;
+  store: string;
+  price: number | null;
+  length_cm: number | null;
+  depth_cm: number | null;
+  height_cm: number | null;
+  is_corner: boolean;
+  corner_side: FurnishingCornerSide;
+  color_material: string;
+  category: FurnishingCategory;
+  warning?: string;
 }

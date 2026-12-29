@@ -11,10 +11,13 @@ import type {
   EnergyAnalytics,
   EnergyApiConfig,
   EnergyTariff,
+  FurnishingConstraint,
+  FurnishingItem,
   HistoryResponse,
   HomeBookData,
   HomeDeadline,
   HomeNote,
+  ImportedFurnishingPreview,
   ImportedRecipePreview,
   MenuEntry,
   Recipe,
@@ -518,4 +521,43 @@ export const api = {
     request<{ ok: boolean; result: { synced: number; source: string } }>('/api/energy/sync-tempo', {
       method: 'POST',
     }),
+
+  // Furnishing & Interior Design
+  getFurnishing: () =>
+    request<{ items: FurnishingItem[]; constraints: Record<string, FurnishingConstraint> }>(
+      '/api/furnishing'
+    ),
+  importFurnishingUrl: (url: string) =>
+    request<{ preview: ImportedFurnishingPreview }>('/api/furnishing/import-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+  saveFurnishingConstraints: (
+    payload: { category: string } & FurnishingConstraint
+  ) =>
+    request<{ constraints: Record<string, FurnishingConstraint> }>('/api/furnishing/constraints', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  createFurnishingItem: (
+    payload: Partial<
+      Omit<FurnishingItem, 'id' | 'room_name' | 'added_by' | 'added_by_name' | 'created_at' | 'updated_at'>
+    > & { title: string }
+  ) =>
+    request<{ item: FurnishingItem }>('/api/furnishing', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateFurnishingItem: (
+    id: number,
+    payload: Partial<
+      Omit<FurnishingItem, 'id' | 'room_name' | 'added_by' | 'added_by_name' | 'created_at' | 'updated_at'>
+    >
+  ) =>
+    request<{ item: FurnishingItem }>(`/api/furnishing/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteFurnishingItem: (id: number) =>
+    request<{ ok: boolean }>(`/api/furnishing/${id}`, { method: 'DELETE' }),
 };

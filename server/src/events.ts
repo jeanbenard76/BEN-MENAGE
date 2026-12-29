@@ -6,6 +6,7 @@ export type SyncTopic =
   | 'stocks'
   | 'recipes'
   | 'homebook'
+  | 'furnishing'
   | 'energy'
   | 'settings'
   | 'all';
@@ -92,6 +93,7 @@ export function sseBroadcastMiddleware(req: Request, res: Response, next: NextFu
     else if (p.startsWith('/api/stocks')) topic = 'stocks';
     else if (p.startsWith('/api/recipes') || p.startsWith('/api/cookidoo')) topic = 'recipes';
     else if (p.startsWith('/api/homebook')) topic = 'homebook';
+    else if (p.startsWith('/api/furnishing')) topic = 'furnishing';
     else if (p.startsWith('/api/energy')) topic = 'energy';
     else if (p.startsWith('/api/settings') || p.startsWith('/api/auth/users')) topic = 'settings';
     if (topic) {

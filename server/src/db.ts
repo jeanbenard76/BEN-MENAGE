@@ -303,6 +303,29 @@ export function initDatabase(): void {
       color TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS furnishing_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'canape',
+      room_id TEXT REFERENCES rooms(id) ON DELETE SET NULL,
+      url TEXT NOT NULL DEFAULT '',
+      image_url TEXT NOT NULL DEFAULT '',
+      store TEXT NOT NULL DEFAULT '',
+      price REAL,
+      length_cm REAL,
+      depth_cm REAL,
+      height_cm REAL,
+      is_corner INTEGER NOT NULL DEFAULT 0,
+      corner_side TEXT NOT NULL DEFAULT '',
+      color_material TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'idea',
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tasks_room ON tasks(room_id);
     CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(next_due_at);
     CREATE INDEX IF NOT EXISTS idx_tasks_active_due ON tasks(active, next_due_at);
@@ -318,6 +341,8 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_email_logs_sent_at ON email_logs(sent_at);
     CREATE INDEX IF NOT EXISTS idx_energy_readings_date ON energy_readings(date);
     CREATE INDEX IF NOT EXISTS idx_energy_readings_date_hour ON energy_readings(date, hour);
+    CREATE INDEX IF NOT EXISTS idx_furnishing_category ON furnishing_items(category);
+    CREATE INDEX IF NOT EXISTS idx_furnishing_status ON furnishing_items(status);
   `);
 
   migrateRecipesColumns();

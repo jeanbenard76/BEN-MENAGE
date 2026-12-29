@@ -12,6 +12,7 @@ import {
   Package,
   Settings,
   ShoppingCart,
+  Sofa,
   WifiOff,
   X,
   Zap,
@@ -129,6 +130,12 @@ export function Layout({
       badgeTone: 'amber',
     },
     {
+      id: 'furnishing',
+      label: 'Aménagement',
+      mobileLabel: 'Aménag.',
+      icon: Sofa,
+    },
+    {
       id: 'energy',
       label: 'Suivi Énergie',
       mobileLabel: 'Énergie',
@@ -159,7 +166,7 @@ export function Layout({
     },
     {
       title: 'Logement & Gestion',
-      items: ['energy', 'homebook', 'settings'],
+      items: ['furnishing', 'energy', 'homebook', 'settings'],
     },
   ];
 
@@ -173,7 +180,7 @@ export function Layout({
 
   const mobileMoreGroups: Array<{ title: string; items: NavTab[] }> = [
     { title: 'Maison & Placards', items: ['plan', 'stocks', 'history'] },
-    { title: 'Logement & Réglages', items: ['energy', 'homebook', 'settings'] },
+    { title: 'Logement & Réglages', items: ['furnishing', 'energy', 'homebook', 'settings'] },
   ];
   const mobileMoreIds: NavTab[] = mobileMoreGroups.flatMap((g) => g.items);
 

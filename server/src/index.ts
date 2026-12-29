@@ -17,6 +17,7 @@ import settingsRoutes from './routes/settings.js';
 import recipesRoutes, { renderPublicRecipePage } from './routes/recipes.js';
 import cookidooRoutes from './routes/cookidoo.js';
 import homebookRoutes from './routes/homebook.js';
+import furnishingRoutes from './routes/furnishing.js';
 import energyRoutes from './routes/energy.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -79,6 +80,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/recipes', recipesRoutes);
 app.use('/api/cookidoo', cookidooRoutes);
 app.use('/api/homebook', homebookRoutes);
+app.use('/api/furnishing', furnishingRoutes);
 app.use('/api/energy', energyRoutes);
 
 // Public Schema.org JSON-LD recipe page for Cookidoo "Mes créations -> Importer une recette"

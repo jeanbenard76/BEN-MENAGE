@@ -42,6 +42,9 @@ const StocksPage = lazy(() =>
 const HomeBookPage = lazy(() =>
   import('./pages/HomeBookPage').then((m) => ({ default: m.HomeBookPage }))
 );
+const FurnishingPage = lazy(() =>
+  import('./pages/FurnishingPage').then((m) => ({ default: m.FurnishingPage }))
+);
 const EnergyPage = lazy(() =>
   import('./pages/EnergyPage').then((m) => ({ default: m.EnergyPage }))
 );
@@ -58,6 +61,7 @@ const VALID_TABS: NavTab[] = [
   'shopping',
   'stocks',
   'homebook',
+  'furnishing',
   'energy',
   'settings',
 ];
@@ -104,6 +108,7 @@ export default function App() {
     notes: [],
     checklists: [],
   });
+  const [furnishingRefreshSignal, setFurnishingRefreshSignal] = useState(0);
 
   // Modal & toast state
   const [taskModalOpen, setTaskModalOpen] = useState(false);
@@ -269,6 +274,7 @@ export default function App() {
           else if (topic === 'stocks') void refreshStocks().catch(() => undefined);
           else if (topic === 'recipes') void refreshRecipes().catch(() => undefined);
           else if (topic === 'homebook') void refreshHomeBook().catch(() => undefined);
+          else if (topic === 'furnishing') setFurnishingRefreshSignal((n) => n + 1);
           else if (topic === 'settings') void refreshUsers().catch(() => undefined);
         } catch {
           // ignore malformed SSE event
@@ -582,6 +588,14 @@ export default function App() {
 
         {activeTab === 'homebook' && (
           <HomeBookPage data={homeBook} onRefresh={refreshHomeBook} onToast={showToast} />
+        )}
+
+        {activeTab === 'furnishing' && (
+          <FurnishingPage
+            rooms={rooms}
+            refreshSignal={furnishingRefreshSignal}
+            onToast={showToast}
+          />
         )}
 
         {activeTab === 'energy' && <EnergyPage onToast={showToast} />}
