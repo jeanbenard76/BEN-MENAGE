@@ -8,13 +8,18 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Copy,
+  ExternalLink,
   KeyRound,
+  Mail,
+  MapPin,
   Pencil,
+  Phone,
   Pin,
   Plus,
   RotateCcw,
   Search,
   ShieldCheck,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -27,6 +32,8 @@ import type {
   HomeDeadline,
   HomeNote,
   HomeNoteCategory,
+  HomeNoteField,
+  HomeNoteFieldType,
 } from '../types';
 import { formatDueLabel, formatShortDate } from '../utils/format';
 
@@ -56,6 +63,28 @@ const NOTE_CAT_META: Record<HomeNoteCategory, { label: string; emoji: string }> 
   infos: { label: 'Divers', emoji: '📌' },
 };
 
+const NOTE_FIELD_PRESETS: Record<
+  HomeNoteFieldType,
+  { defaultLabel: string; placeholder: string; shortBtn: string }
+> = {
+  phone: { defaultLabel: 'Téléphone', placeholder: '06 12 34 56 78', shortBtn: 'Tél.' },
+  email: { defaultLabel: 'Email', placeholder: 'contact@exemple.fr', shortBtn: 'Email' },
+  code: { defaultLabel: 'Code', placeholder: 'Ex. A4582B, mot de passe…', shortBtn: 'Code' },
+  url: { defaultLabel: 'Site / Lien', placeholder: 'https://…', shortBtn: 'Lien' },
+  address: { defaultLabel: 'Adresse', placeholder: '12 rue…', shortBtn: 'Adresse' },
+  text: { defaultLabel: 'Info', placeholder: 'N° contrat, étage, réf…', shortBtn: 'Autre' },
+};
+
+function renderFieldIcon(type: HomeNoteFieldType) {
+  const cls = 'w-3.5 h-3.5 shrink-0 text-[#3D7A5E]';
+  if (type === 'phone') return <Phone className={cls} />;
+  if (type === 'email') return <Mail className={cls} />;
+  if (type === 'code') return <KeyRound className={cls} />;
+  if (type === 'url') return <ExternalLink className={cls} />;
+  if (type === 'address') return <MapPin className={cls} />;
+  return <Tag className={cls} />;
+}
+
 const CHECKLIST_EMOJIS = ['✈️', '🧳', '🥂', '🚗', '🏔️', '🏖️', '🎉', '📦', '🧹', '📝'];
 
 export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
@@ -84,6 +113,7 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
   const [nCat, setNCat] = useState<HomeNoteCategory>('acces');
   const [nValue, setNValue] = useState('');
   const [nDetails, setNDetails] = useState('');
+  const [nFields, setNFields] = useState<HomeNoteField[]>([]);
   const [nPinned, setNPinned] = useState(false);
   const [nSaving, setNSaving] = useState(false);
 
@@ -115,9 +145,12 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return data.notes;
-    return data.notes.filter((n) =>
-      `${n.title} ${n.value} ${n.details} ${n.category}`.toLowerCase().includes(q)
-    );
+    return data.notes.filter((n) => {
+      const fieldsTxt = (n.fields || []).map((f) => `${f.label} ${f.value}`).join(' ');
+      return `${n.title} ${n.value} ${n.details} ${n.category} ${fieldsTxt}`
+        .toLowerCase()
+        .includes(q);
+    });
   }, [data.notes, search]);
 
   const activeChecklist: Checklist | undefined =
@@ -237,9 +270,10 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
   function openCreateNote() {
     setEditingNote(null);
     setNTitle('');
-    setNCat('acces');
+    setNCat('contacts');
     setNValue('');
     setNDetails('');
+    setNFields([]);
     setNPinned(false);
     setNoteModalOpen(true);
   }
@@ -250,8 +284,22 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
     setNCat(n.category);
     setNValue(n.value);
     setNDetails(n.details);
+    setNFields(n.fields ? n.fields.map((f) => ({ ...f })) : []);
     setNPinned(n.pinned);
     setNoteModalOpen(true);
+  }
+
+  function addNoteField(type: HomeNoteFieldType) {
+    const preset = NOTE_FIELD_PRESETS[type];
+    setNFields((prev) => [...prev, { type, label: preset.defaultLabel, value: '' }]);
+  }
+
+  function updateNoteField(idx: number, patch: Partial<HomeNoteField>) {
+    setNFields((prev) => prev.map((f, i) => (i === idx ? { ...f, ...patch } : f)));
+  }
+
+  function removeNoteField(idx: number) {
+    setNFields((prev) => prev.filter((_, i) => i !== idx));
   }
 
   async function handleSaveNote(e: FormEvent) {
@@ -259,11 +307,19 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
     if (!nTitle.trim()) return;
     setNSaving(true);
     try {
+      const cleanFields = nFields
+        .map((f) => ({
+          type: f.type,
+          label: f.label.trim() || NOTE_FIELD_PRESETS[f.type].defaultLabel,
+          value: f.value.trim(),
+        }))
+        .filter((f) => f.value.length > 0);
       const payload = {
         title: nTitle.trim(),
         category: nCat,
         value: nValue.trim(),
         details: nDetails.trim(),
+        fields: cleanFields,
         pinned: nPinned,
       };
       if (editingNote) {
@@ -671,11 +727,76 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
                             const ok = await copyTextSafe(n.value);
                             onToast(ok ? `« ${n.title} » copié !` : 'Copie impossible sur ce navigateur.');
                           }}
-                          className="shrink-0 p-1 rounded-lg text-[#5D6660] hover:text-[#3D7A5E] hover:bg-white cursor-pointer"
-                          title="Copier le code / valeur"
+                          className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-[#5D6660] hover:text-[#3D7A5E] hover:bg-white cursor-pointer"
+                          title="Copier"
                         >
                           <Copy className="w-3.5 h-3.5" />
                         </button>
+                      </div>
+                    )}
+
+                    {/* Structured optional fields (phone, email, code, link, address, custom) — shown ONLY if present */}
+                    {n.fields && n.fields.length > 0 && (
+                      <div className="mt-2.5 space-y-1.5">
+                        {n.fields.map((field, fIdx) => {
+                          const href =
+                            field.type === 'phone'
+                              ? `tel:${field.value.replace(/[^+\d]/g, '')}`
+                              : field.type === 'email'
+                                ? `mailto:${field.value}`
+                                : field.type === 'url'
+                                  ? /^https?:\/\//i.test(field.value)
+                                    ? field.value
+                                    : `https://${field.value}`
+                                  : null;
+                          return (
+                            <div
+                              key={fIdx}
+                              className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC]"
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                {renderFieldIcon(field.type)}
+                                <div className="min-w-0 flex-1">
+                                  {field.label && (
+                                    <div className="text-[10px] font-medium text-[#7A837D] leading-tight">
+                                      {field.label}
+                                    </div>
+                                  )}
+                                  {href ? (
+                                    <a
+                                      href={href}
+                                      target={field.type === 'url' ? '_blank' : undefined}
+                                      rel={field.type === 'url' ? 'noreferrer' : undefined}
+                                      className="text-xs font-semibold text-[#24533E] hover:underline break-all block"
+                                    >
+                                      {field.value}
+                                    </a>
+                                  ) : (
+                                    <span className="text-xs font-semibold text-[#1F2421] break-all block">
+                                      {field.value}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await copyTextSafe(field.value);
+                                  onToast(
+                                    ok
+                                      ? `${field.label || 'Info'} copié !`
+                                      : 'Copie impossible sur ce navigateur.'
+                                  );
+                                }}
+                                aria-label={`Copier ${field.label || field.value}`}
+                                className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-[#5D6660] hover:text-[#3D7A5E] hover:bg-white cursor-pointer"
+                                title="Copier"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
 
@@ -694,7 +815,7 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
                                 : 'Copie impossible sur ce navigateur.'
                             );
                           }}
-                          className="shrink-0 p-1 rounded-lg text-[#5D6660] hover:text-[#3D7A5E] hover:bg-white cursor-pointer"
+                          className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-[#5D6660] hover:text-[#3D7A5E] hover:bg-white cursor-pointer"
                           title="Copier le message / description"
                         >
                           <Copy className="w-3.5 h-3.5" />
@@ -703,27 +824,31 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
                     )}
                   </div>
 
-                  {(n.value || n.details) && (
+                  {(n.value || n.details || (n.fields && n.fields.length > 0)) && (
                     <div className="pt-2 border-t border-[#F4F0EA] flex justify-end">
                       <button
                         type="button"
                         onClick={async () => {
+                          const fieldLines = (n.fields || []).map((f) =>
+                            f.label ? `${f.label} : ${f.value}` : f.value
+                          );
                           const parts = [
                             `${meta.emoji} ${n.title}`,
                             n.value ? n.value : '',
+                            ...fieldLines,
                             n.details ? n.details : '',
                           ].filter(Boolean);
                           const ok = await copyTextSafe(parts.join('\n'));
                           onToast(
                             ok
-                              ? `Fiche complète « ${n.title} » copiée pour tes invités !`
+                              ? `Fiche complète « ${n.title} » copiée !`
                               : 'Copie impossible sur ce navigateur.'
                           );
                         }}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
                       >
                         <Copy className="w-3 h-3" />
-                        Copier tout (invités)
+                        Copier tout
                       </button>
                     </div>
                   )}
@@ -1230,24 +1355,113 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
 
               <div>
                 <label className="block text-xs font-semibold text-[#4C554F] mb-1">
-                  Info clé à copier rapidement (code, tél., mot de passe, référence…)
+                  Info principale (optionnel — ex. mot de passe Wi-Fi, digicode)
                 </label>
                 <input
                   type="text"
                   value={nValue}
                   onChange={(e) => setNValue(e.target.value)}
-                  placeholder="Ex. 06 12 34 56 78 ou code Wi-Fi"
+                  placeholder="Laisse vide si tu préfères utiliser les champs ci-dessous"
                   className="w-full px-3.5 py-2 rounded-xl border border-[#DDD6CC] text-sm"
                 />
               </div>
 
+              {/* Optional on-demand fields (phone, email, code, link, address, custom) — zero clutter when unused */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <label className="text-xs font-semibold text-[#4C554F]">
+                    Coordonnées &amp; champs à ajouter
+                  </label>
+                  <span className="text-[11px] text-[#7A837D]">Ajoute uniquement l’utile</span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    ['phone', 'email', 'code', 'url', 'address', 'text'] as HomeNoteFieldType[]
+                  ).map((ft) => (
+                    <button
+                      key={ft}
+                      type="button"
+                      onClick={() => addNoteField(ft)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#E3DDD3] hover:border-[#3D7A5E] hover:bg-[#EEF5F1] text-xs font-semibold text-[#2E3530] transition cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3 text-[#3D7A5E]" />
+                      {renderFieldIcon(ft)}
+                      <span>{NOTE_FIELD_PRESETS[ft].shortBtn}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {nFields.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    {nFields.map((field, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] space-y-1.5 sm:space-y-0 sm:flex sm:items-center sm:gap-2"
+                      >
+                        <div className="flex items-center gap-1.5 sm:w-36 shrink-0">
+                          {renderFieldIcon(field.type)}
+                          <input
+                            type="text"
+                            value={field.label}
+                            onChange={(e) => updateNoteField(idx, { label: e.target.value })}
+                            placeholder={NOTE_FIELD_PRESETS[field.type].defaultLabel}
+                            className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs font-semibold"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeNoteField(idx)}
+                            aria-label="Retirer ce champ"
+                            className="sm:hidden shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                        <input
+                          type={
+                            field.type === 'phone'
+                              ? 'tel'
+                              : field.type === 'email'
+                                ? 'email'
+                                : 'text'
+                          }
+                          inputMode={
+                            field.type === 'phone'
+                              ? 'tel'
+                              : field.type === 'email'
+                                ? 'email'
+                                : field.type === 'url'
+                                  ? 'url'
+                                  : 'text'
+                          }
+                          value={field.value}
+                          onChange={(e) => updateNoteField(idx, { value: e.target.value })}
+                          placeholder={NOTE_FIELD_PRESETS[field.type].placeholder}
+                          className="w-full sm:flex-1 px-2.5 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeNoteField(idx)}
+                          aria-label="Retirer ce champ"
+                          className="hidden sm:flex shrink-0 w-8 h-8 rounded-lg items-center justify-center text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div>
-                <label className="block text-xs font-semibold text-[#4C554F] mb-1">Détails</label>
+                <label className="block text-xs font-semibold text-[#4C554F] mb-1">
+                  Détails / message libre (optionnel)
+                </label>
                 <textarea
-                  rows={4}
+                  rows={3}
                   value={nDetails}
                   onChange={(e) => setNDetails(e.target.value)}
-                  placeholder="Toutes les infos utiles liées à cette fiche..."
+                  placeholder="Instructions invités, horaires, remarques…"
                   className="w-full px-3.5 py-2 rounded-xl border border-[#DDD6CC] text-sm"
                 />
               </div>

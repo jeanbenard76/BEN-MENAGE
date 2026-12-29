@@ -233,6 +233,7 @@ export function initDatabase(): void {
       category TEXT NOT NULL DEFAULT 'infos',
       value TEXT NOT NULL DEFAULT '',
       details TEXT NOT NULL DEFAULT '',
+      fields TEXT NOT NULL DEFAULT '[]',
       pinned INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
@@ -348,6 +349,7 @@ export function initDatabase(): void {
   migrateRecipesColumns();
   migrateStocksColumns();
   migrateMenuEntries();
+  migrateHomeNotesColumns();
   seedInitialData();
   seedRecipesIfEmpty(db);
   seedThermomixRecipesIfEmpty(db);
@@ -700,6 +702,15 @@ function migrateMenuEntries(): void {
     }
   });
   tx();
+}
+
+function migrateHomeNotesColumns(): void {
+  const existingCols = new Set(
+    (db.prepare('PRAGMA table_info(home_notes)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!existingCols.has('fields')) {
+    db.exec("ALTER TABLE home_notes ADD COLUMN fields TEXT NOT NULL DEFAULT '[]'");
+  }
 }
 
 function seedInitialData(): void {

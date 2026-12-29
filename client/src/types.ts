@@ -420,6 +420,13 @@ export interface HomeDeadline {
 }
 
 export type HomeNoteCategory = 'acces' | 'contacts' | 'equipements' | 'dimensions' | 'infos';
+export type HomeNoteFieldType = 'phone' | 'email' | 'code' | 'url' | 'address' | 'text';
+
+export interface HomeNoteField {
+  type: HomeNoteFieldType;
+  label: string;
+  value: string;
+}
 
 export interface HomeNote {
   id: number;
@@ -427,6 +434,7 @@ export interface HomeNote {
   category: HomeNoteCategory;
   value: string;
   details: string;
+  fields?: HomeNoteField[];
   pinned: boolean;
   updated_at: string;
 }

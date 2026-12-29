@@ -45,6 +45,39 @@ function hydrateDeadline(row: DeadlineRow, today: string) {
   };
 }
 
+interface NoteField {
+  type: 'phone' | 'email' | 'code' | 'url' | 'address' | 'text';
+  label: string;
+  value: string;
+}
+
+function parseNoteFields(raw: unknown): NoteField[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((f): f is NoteField => f && typeof f === 'object' && typeof f.value === 'string' && f.value.trim().length > 0)
+      .map((f) => ({
+        type: (['phone', 'email', 'code', 'url', 'address', 'text'].includes(f.type)
+          ? f.type
+          : 'text') as NoteField['type'],
+        label: typeof f.label === 'string' ? f.label.trim() : '',
+        value: f.value.trim(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function hydrateNote(row: Record<string, unknown>) {
+  return {
+    ...row,
+    pinned: Boolean(row.pinned),
+    fields: parseNoteFields(row.fields),
+  };
+}
+
 router.get('/', (_req, res) => {
   const today = getTodayDateStr();
 
@@ -56,7 +89,7 @@ router.get('/', (_req, res) => {
     db
       .prepare('SELECT * FROM home_notes ORDER BY pinned DESC, category ASC, title ASC')
       .all() as Array<Record<string, unknown>>
-  ).map((n) => ({ ...n, pinned: Boolean(n.pinned) }));
+  ).map(hydrateNote);
 
   const clRows = db
     .prepare('SELECT * FROM checklists ORDER BY sort_order ASC, id ASC')
@@ -246,11 +279,18 @@ router.delete('/deadlines/:id', (req, res) => {
 });
 
 // ---- APARTMENT INFO / NOTES ----
+const noteFieldSchema = z.object({
+  type: z.enum(['phone', 'email', 'code', 'url', 'address', 'text']).optional().default('text'),
+  label: z.string().trim().max(50).optional().default(''),
+  value: z.string().trim().min(1).max(300),
+});
+
 const noteSchema = z.object({
   title: z.string().trim().min(1, 'Titre requis').max(120),
   category: z.enum(['acces', 'contacts', 'equipements', 'dimensions', 'infos']).optional().default('infos'),
   value: z.string().trim().max(200).optional().default(''),
   details: z.string().trim().max(1500).optional().default(''),
+  fields: z.array(noteFieldSchema).max(20).optional().default([]),
   pinned: z.boolean().optional().default(false),
 });
 
@@ -263,14 +303,22 @@ router.post('/notes', (req, res) => {
   const d = parsed.data;
   const info = db
     .prepare(
-      'INSERT INTO home_notes (title, category, value, details, pinned, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO home_notes (title, category, value, details, fields, pinned, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(d.title, d.category, d.value, d.details, d.pinned ? 1 : 0, new Date().toISOString());
+    .run(
+      d.title,
+      d.category,
+      d.value,
+      d.details,
+      JSON.stringify(d.fields),
+      d.pinned ? 1 : 0,
+      new Date().toISOString()
+    );
   const note = db.prepare('SELECT * FROM home_notes WHERE id = ?').get(info.lastInsertRowid) as Record<
     string,
     unknown
   >;
-  res.status(201).json({ note: { ...note, pinned: Boolean(note.pinned) } });
+  res.status(201).json({ note: hydrateNote(note) });
 });
 
 router.patch('/notes/:id', (req, res) => {
@@ -289,12 +337,13 @@ router.patch('/notes/:id', (req, res) => {
   }
   const d = parsed.data;
   db.prepare(
-    'UPDATE home_notes SET title = ?, category = ?, value = ?, details = ?, pinned = ?, updated_at = ? WHERE id = ?'
+    'UPDATE home_notes SET title = ?, category = ?, value = ?, details = ?, fields = ?, pinned = ?, updated_at = ? WHERE id = ?'
   ).run(
     d.title ?? existing.title,
     d.category ?? existing.category,
     d.value !== undefined ? d.value : existing.value,
     d.details !== undefined ? d.details : existing.details,
+    d.fields !== undefined ? JSON.stringify(d.fields) : (existing.fields ?? '[]'),
     d.pinned !== undefined ? (d.pinned ? 1 : 0) : existing.pinned,
     new Date().toISOString(),
     id
@@ -303,7 +352,7 @@ router.patch('/notes/:id', (req, res) => {
     string,
     unknown
   >;
-  res.json({ note: { ...updated, pinned: Boolean(updated.pinned) } });
+  res.json({ note: hydrateNote(updated) });
 });
 
 router.delete('/notes/:id', (req, res) => {
