@@ -24,6 +24,35 @@ import type {
   CookidooStatus,
   ImportedRecipePreview,
 } from '../types';
+import { useModalBehavior } from '../utils/ui';
+
+function NotConfiguredBanner({ onConfigure }: { onConfigure: () => void }) {
+  return (
+    <div className="p-5 rounded-2xl bg-[#FAF8F5] border border-[#EAE4DC] text-center space-y-3">
+      <div className="w-11 h-11 rounded-2xl bg-[#EEF5F1] text-[#3D7A5E] flex items-center justify-center mx-auto text-xl">
+        🍲
+      </div>
+      <div>
+        <h4 className="font-semibold text-sm text-[#1F2421]">
+          Connecte ton compte Cookidoo pour activer cette vue
+        </h4>
+        <p className="text-xs text-[#6B746E] mt-1 max-w-md mx-auto">
+          Une fois ton Thermomix et ton compte <strong>cookidoo.fr</strong> configurés dans les
+          Réglages, tu pourras chercher dans le catalogue Cookidoo, importer « Ma semaine », tes
+          collections et synchroniser la liste de courses directement ici.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onConfigure}
+        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs font-semibold transition cursor-pointer"
+      >
+        <Settings className="w-3.5 h-3.5" />
+        Configurer Cookidoo dans Réglages
+      </button>
+    </div>
+  );
+}
 
 interface ThermomixHubModalProps {
   onClose: () => void;
@@ -42,6 +71,7 @@ export function ThermomixHubModal({
   onGoToShopping,
   onToast,
 }: ThermomixHubModalProps) {
+  useModalBehavior(onClose);
   const [tab, setTab] = useState<HubTab>('url');
   const [status, setStatus] = useState<CookidooStatus | null>(null);
 
@@ -244,49 +274,33 @@ export function ThermomixHubModal({
     }
   }
 
-  const NotConfiguredBanner = () => (
-    <div className="p-5 rounded-2xl bg-[#FAF8F5] border border-[#EAE4DC] text-center space-y-3">
-      <div className="w-11 h-11 rounded-2xl bg-[#EEF5F1] text-[#3D7A5E] flex items-center justify-center mx-auto text-xl">
-        🍲
-      </div>
-      <div>
-        <h4 className="font-semibold text-sm text-[#1F2421]">
-          Connecte ton compte Cookidoo pour activer cette vue
-        </h4>
-        <p className="text-xs text-[#6B746E] mt-1 max-w-md mx-auto">
-          Une fois ton Thermomix et ton compte <strong>cookidoo.fr</strong> configurés dans les
-          Réglages, tu pourras chercher dans le catalogue Cookidoo, importer « Ma semaine », tes
-          collections et synchroniser la liste de courses directement ici.
-        </p>
-      </div>
-      <button
-        type="button"
-        onClick={() => {
-          onClose();
-          onOpenSettings();
-        }}
-        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs font-semibold transition cursor-pointer"
-      >
-        <Settings className="w-3.5 h-3.5" />
-        Configurer Cookidoo dans Réglages
-      </button>
-    </div>
-  );
+  const openCookidooSettings = () => {
+    onClose();
+    onOpenSettings();
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4">
-      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
+      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#E6F4EC] border border-[#BFE0CD] text-[#1E593D] flex items-center justify-center text-xl">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#E6F4EC] border border-[#BFE0CD] text-[#1E593D] flex items-center justify-center text-xl shrink-0">
               🍲
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="font-serif-display text-lg font-bold text-[#1F2421]">
                 Thermomix &amp; Cookidoo
               </h3>
-              <p className="text-xs text-[#6B746E]">
+              <p className="text-xs text-[#6B746E] truncate">
                 {status?.connected && status.profile ? (
                   <span className="text-[#2E5F48] font-medium">
                     Connecté à Cookidoo ({status.profile.username}
@@ -305,14 +319,15 @@ export function ThermomixHubModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
+            aria-label="Fermer"
+            className="p-2 -mr-1 rounded-xl text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="px-5 pt-3 pb-2 border-b border-[#F1ECE5] bg-[#FAF8F5]/70 flex items-center gap-2 overflow-x-auto">
+        <div className="px-4 sm:px-5 pt-3 pb-2 border-b border-[#F1ECE5] bg-[#FAF8F5]/70 flex items-center gap-2 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'url', label: 'Importer par URL', icon: Globe },
@@ -612,7 +627,7 @@ export function ThermomixHubModal({
           {/* TAB 2: Direct Cookidoo Catalog Search */}
           {tab === 'search' &&
             (!status?.configured ? (
-              <NotConfiguredBanner />
+              <NotConfiguredBanner onConfigure={openCookidooSettings} />
             ) : (
               <div className="space-y-4">
                 <form onSubmit={handleCookidooSearch} className="flex gap-2">
@@ -721,7 +736,7 @@ export function ThermomixHubModal({
           {/* TAB 3: Cookidoo "Ma semaine", Collections & Shopping Sync */}
           {tab === 'account' &&
             (!status?.configured ? (
-              <NotConfiguredBanner />
+              <NotConfiguredBanner onConfigure={openCookidooSettings} />
             ) : (
               <div className="space-y-5">
                 {/* Quick sync actions */}

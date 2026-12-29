@@ -3,6 +3,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import type { Recipe, RecipeIngredient } from '../types';
 import { CATEGORY_EMOJI, guessShoppingCategory, SHOPPING_CATEGORIES } from '../utils/categories';
 import { COMMON_UNITS, RECIPE_CATEGORIES, RECIPE_EMOJIS } from '../utils/recipes';
+import { useModalBehavior } from '../utils/ui';
 
 interface RecipeModalProps {
   recipe: Recipe | null; // null = create mode
@@ -84,6 +85,7 @@ export function RecipeModal({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
+  useModalBehavior(onClose);
 
   function updateIngredient(index: number, patch: Partial<DraftIngredient>) {
     setIngredients((prev) =>
@@ -176,22 +178,23 @@ export function RecipeModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+        className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="sticky top-0 bg-white/95 backdrop-blur px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between z-10">
+        <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between shrink-0">
           <h3 className="font-serif-display text-lg font-bold text-[#1F2421]">
             {recipe ? 'Modifier la recette' : 'Nouvelle recette'}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
+            aria-label="Fermer"
+            className="p-2 -mr-1 rounded-xl text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5">
+        <form id="recipe-modal-form" onSubmit={handleSubmit} className="p-5 space-y-5 overflow-y-auto flex-1">
           {error && (
             <div className="p-3 rounded-xl bg-[#FDECEC] text-[#B93838] text-xs font-medium">
               {error}
@@ -358,48 +361,52 @@ export function RecipeModal({
               {ingredients.map((ing, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-12 gap-2 items-center bg-[#FAF8F5] p-2.5 rounded-xl border border-[#EAE4DC]"
+                  className="bg-[#FAF8F5] p-2.5 rounded-xl border border-[#EAE4DC] space-y-2 sm:space-y-0 sm:grid sm:grid-cols-12 sm:gap-2 sm:items-center"
                 >
-                  <input
-                    type="text"
-                    value={ing.name}
-                    onChange={(e) => updateIngredient(idx, { name: e.target.value })}
-                    placeholder="Ingrédient (ex. Poulet)"
-                    className="col-span-10 sm:col-span-4 px-2.5 py-2 sm:py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeIngredient(idx)}
-                    className="col-span-2 sm:hidden p-2 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] flex items-center justify-center cursor-pointer"
-                    title="Retirer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={ing.amount}
-                    onChange={(e) => updateIngredient(idx, { amount: e.target.value })}
-                    placeholder="Qté"
-                    className="col-span-3 sm:col-span-2 px-2 py-2 sm:py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
-                  />
-                  <select
-                    value={ing.unit}
-                    onChange={(e) => updateIngredient(idx, { unit: e.target.value })}
-                    className="col-span-4 sm:col-span-2 px-1.5 py-2 sm:py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
-                  >
-                    {COMMON_UNITS.map((u) => (
-                      <option key={u} value={u}>
-                        {u || '(pièce)'}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-2 sm:contents">
+                    <input
+                      type="text"
+                      value={ing.name}
+                      onChange={(e) => updateIngredient(idx, { name: e.target.value })}
+                      placeholder="Ingrédient (ex. Poulet)"
+                      className="flex-1 min-w-0 sm:col-span-4 px-2.5 py-2 sm:py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm sm:text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeIngredient(idx)}
+                      aria-label="Retirer l’ingrédient"
+                      className="sm:hidden shrink-0 w-9 h-9 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:contents">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={ing.amount}
+                      onChange={(e) => updateIngredient(idx, { amount: e.target.value })}
+                      placeholder="Qté"
+                      className="sm:col-span-2 px-2.5 py-2 sm:py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm sm:text-xs"
+                    />
+                    <select
+                      value={ing.unit}
+                      onChange={(e) => updateIngredient(idx, { unit: e.target.value })}
+                      className="sm:col-span-2 px-2 py-2 sm:py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm sm:text-xs"
+                    >
+                      {COMMON_UNITS.map((u) => (
+                        <option key={u} value={u}>
+                          {u || '(pièce)'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <select
                     value={ing.category}
                     onChange={(e) =>
                       updateIngredient(idx, { category: e.target.value, manualCat: true })
                     }
-                    className="col-span-5 sm:col-span-3 px-1.5 py-2 sm:py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
+                    className="w-full sm:col-span-3 px-2 py-2 sm:py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-sm sm:text-xs"
                   >
                     {SHOPPING_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -433,29 +440,34 @@ export function RecipeModal({
               className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6CC] text-sm focus:outline-none focus:border-[#3D7A5E]"
             />
           </div>
+        </form>
 
-          {/* Footer actions */}
-          <div className="flex items-center justify-between pt-3 border-t border-[#F1ECE5]">
-            {recipe && onDelete ? (
-              confirmDelete ? (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={handleDelete}
-                    className="px-3 py-2 rounded-xl text-xs font-semibold bg-[#C84B4B] text-white cursor-pointer"
-                  >
-                    Confirmer la suppression
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="px-2.5 py-2 rounded-xl text-xs text-[#6B746E] cursor-pointer"
-                  >
-                    Annuler
-                  </button>
-                </div>
-              ) : (
+        {/* Sticky footer actions */}
+        <div className="px-5 py-3.5 border-t border-[#F1ECE5] bg-[#FAF8F5]/80 shrink-0">
+          {confirmDelete ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#B93838]">Supprimer cette recette ?</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-3 py-2 rounded-xl text-xs font-medium text-[#5D6660] bg-white border border-[#DDD6CC] cursor-pointer"
+                >
+                  Non
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleDelete}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#C84B4B] text-white cursor-pointer"
+                >
+                  Oui, supprimer
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              {recipe && onDelete ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
@@ -464,29 +476,30 @@ export function RecipeModal({
                   <Trash2 className="w-4 h-4" />
                   Supprimer
                 </button>
-              )
-            ) : (
-              <div />
-            )}
+              ) : (
+                <div />
+              )}
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl text-sm font-medium text-[#5D6660] hover:bg-[#F5F2EC] cursor-pointer"
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-5 py-2 rounded-xl text-sm font-semibold bg-[#3D7A5E] hover:bg-[#2E5F48] text-white transition cursor-pointer disabled:opacity-50"
-              >
-                {saving ? 'Enregistrement...' : recipe ? 'Enregistrer' : 'Ajouter la recette'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl text-sm font-medium text-[#5D6660] hover:bg-[#EAE4DC] cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  form="recipe-modal-form"
+                  disabled={saving}
+                  className="px-5 py-2 rounded-xl text-sm font-semibold bg-[#3D7A5E] hover:bg-[#2E5F48] text-white transition cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? 'Enregistrement…' : recipe ? 'Enregistrer' : 'Ajouter'}
+                </button>
+              </div>
             </div>
-          </div>
-        </form>
+          )}
+        </div>
       </div>
     </div>
   );

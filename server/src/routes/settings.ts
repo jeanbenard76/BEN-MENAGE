@@ -1,7 +1,9 @@
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import { z } from 'zod';
 import { db, getAllSettings, setSetting } from '../db.js';
 import { requireAuth } from '../auth.js';
@@ -62,11 +64,16 @@ router.get('/', (_req, res) => {
 
 const updateSettingsSchema = z.object({
   household_name: z.string().trim().min(1).max(60).optional(),
-  app_url: z.string().trim().max(250).optional(),
+  app_url: z
+    .string()
+    .trim()
+    .max(250)
+    .refine((v) => !v || /^https?:\/\//i.test(v), 'URL de l’app invalide (http/https requis)')
+    .optional(),
   email_enabled: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
   email_check_time: z
     .string()
-    .regex(/^\d{2}:\d{2}$/, 'Format HH:MM requis')
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Heure invalide (00:00 à 23:59)')
     .optional(),
   default_grace_days: z.coerce.number().int().min(0).max(30).optional(),
   reminder_cooldown_days: z.coerce.number().int().min(1).max(30).optional(),
@@ -112,12 +119,21 @@ router.post('/test-email', async (req, res) => {
   }
 });
 
-// Safe hot-backup of the SQLite database (WAL-safe via better-sqlite3 db.backup)
+// Safe hot-backup of the SQLite database (WAL-safe via better-sqlite3 db.backup, scrubbing _jwt_secret)
 router.get('/backup', async (_req, res) => {
   const dateTag = new Date().toISOString().slice(0, 10);
-  const tmpFile = path.join(os.tmpdir(), `benmenage-backup-${Date.now()}.db`);
+  const rand = crypto.randomBytes(6).toString('hex');
+  const tmpFile = path.join(os.tmpdir(), `benmenage-backup-${Date.now()}-${rand}.db`);
   try {
     await db.backup(tmpFile);
+    // Remove server signing/encryption master key from downloaded backup
+    try {
+      const backupDb = new Database(tmpFile);
+      backupDb.prepare("DELETE FROM app_settings WHERE key = '_jwt_secret'").run();
+      backupDb.close();
+    } catch {
+      // ignore if scrubbing fails
+    }
     res.download(tmpFile, `benmenage-backup-${dateTag}.db`, (err) => {
       fs.unlink(tmpFile, () => undefined);
       if (err && !res.headersSent) {

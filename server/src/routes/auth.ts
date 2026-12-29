@@ -22,10 +22,14 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function checkLoginRateLimit(ip: string): boolean {
   const now = Date.now();
-  // Evict expired entries to prevent unbounded memory growth
+  // Evict expired entries & hard-cap map size to prevent memory exhaustion
   if (loginAttempts.size > 200) {
     for (const [k, v] of loginAttempts) {
       if (v.resetAt < now) loginAttempts.delete(k);
+    }
+    if (loginAttempts.size > 2000) {
+      const oldestKey = loginAttempts.keys().next().value;
+      if (oldestKey !== undefined) loginAttempts.delete(oldestKey);
     }
   }
   const entry = loginAttempts.get(ip);
@@ -84,63 +88,82 @@ const setupSchema = z.object({
 });
 
 router.post('/setup', async (req, res) => {
-  if (getUserCount() > 0) {
-    res.status(409).json({ error: 'L’application est déjà configurée.' });
-    return;
+  try {
+    if (getUserCount() > 0) {
+      res.status(409).json({ error: 'L’application est déjà configurée.' });
+      return;
+    }
+
+    const parsed = setupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides' });
+      return;
+    }
+
+    const { householdName, primaryUser, partnerUser } = parsed.data;
+    if (partnerUser && partnerUser.email === primaryUser.email) {
+      res.status(400).json({ error: 'Les deux comptes doivent avoir des emails différents.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const primaryHash = await hashPassword(primaryUser.password);
+    const partnerHash = partnerUser ? await hashPassword(partnerUser.password) : null;
+
+    let primaryId = 0;
+    const setupTx = db.transaction(() => {
+      // Re-check inside transaction to eliminate TOCTOU race
+      if (getUserCount() > 0) {
+        return false;
+      }
+      if (householdName) {
+        setSetting('household_name', householdName);
+      }
+      const insertUser = db.prepare(`
+        INSERT INTO users (name, email, password_hash, role, avatar_color, receive_emails, created_at)
+        VALUES (?, ?, ?, ?, ?, 1, ?)
+      `);
+      const primaryInfo = insertUser.run(
+        primaryUser.name,
+        primaryUser.email,
+        primaryHash,
+        'admin',
+        primaryUser.avatarColor || '#3D7A5E',
+        nowIso
+      );
+      primaryId = Number(primaryInfo.lastInsertRowid);
+
+      if (partnerUser && partnerHash) {
+        insertUser.run(
+          partnerUser.name,
+          partnerUser.email,
+          partnerHash,
+          'admin',
+          partnerUser.avatarColor || '#D97742',
+          nowIso
+        );
+      }
+      return true;
+    });
+
+    const created = setupTx();
+    if (!created) {
+      res.status(409).json({ error: 'L’application est déjà configurée.' });
+      return;
+    }
+
+    const createdUser = db
+      .prepare('SELECT id, name, email, role, avatar_color, receive_emails FROM users WHERE id = ?')
+      .get(primaryId) as AuthUser;
+
+    const token = signSessionToken(createdUser.id);
+    setSessionCookie(res, token);
+
+    res.status(201).json({ user: createdUser });
+  } catch (err) {
+    console.error('[Auth /setup]', err);
+    res.status(500).json({ error: 'Impossible de finaliser la configuration.' });
   }
-
-  const parsed = setupSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides' });
-    return;
-  }
-
-  const { householdName, primaryUser, partnerUser } = parsed.data;
-  if (partnerUser && partnerUser.email === primaryUser.email) {
-    res.status(400).json({ error: 'Les deux comptes doivent avoir des emails différents.' });
-    return;
-  }
-
-  if (householdName) {
-    setSetting('household_name', householdName);
-  }
-
-  const nowIso = new Date().toISOString();
-  const primaryHash = await hashPassword(primaryUser.password);
-  const insertUser = db.prepare(`
-    INSERT INTO users (name, email, password_hash, role, avatar_color, receive_emails, created_at)
-    VALUES (?, ?, ?, ?, ?, 1, ?)
-  `);
-
-  const primaryInfo = insertUser.run(
-    primaryUser.name,
-    primaryUser.email,
-    primaryHash,
-    'admin',
-    primaryUser.avatarColor || '#3D7A5E',
-    nowIso
-  );
-
-  if (partnerUser) {
-    const partnerHash = await hashPassword(partnerUser.password);
-    insertUser.run(
-      partnerUser.name,
-      partnerUser.email,
-      partnerHash,
-      'admin',
-      partnerUser.avatarColor || '#D97742',
-      nowIso
-    );
-  }
-
-  const createdUser = db
-    .prepare('SELECT id, name, email, role, avatar_color, receive_emails FROM users WHERE id = ?')
-    .get(primaryInfo.lastInsertRowid) as AuthUser;
-
-  const token = signSessionToken(createdUser.id);
-  setSessionCookie(res, token);
-
-  res.status(201).json({ user: createdUser });
 });
 
 const loginSchema = z.object({
@@ -149,39 +172,44 @@ const loginSchema = z.object({
 });
 
 router.post('/login', async (req, res) => {
-  const ip = req.ip || 'unknown';
-  if (!checkLoginRateLimit(ip)) {
-    res.status(429).json({ error: 'Trop de tentatives. Réessaie dans quelques minutes.' });
-    return;
+  try {
+    const ip = req.ip || 'unknown';
+    if (!checkLoginRateLimit(ip)) {
+      res.status(429).json({ error: 'Trop de tentatives. Réessaie dans quelques minutes.' });
+      return;
+    }
+
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Identifiants invalides.' });
+      return;
+    }
+
+    const row = db
+      .prepare('SELECT * FROM users WHERE LOWER(email) = ?')
+      .get(parsed.data.email) as (AuthUser & { password_hash: string }) | undefined;
+
+    if (!row || !(await verifyPassword(parsed.data.password, row.password_hash))) {
+      res.status(401).json({ error: 'Email ou mot de passe incorrect.' });
+      return;
+    }
+
+    const token = signSessionToken(row.id);
+    setSessionCookie(res, token);
+
+    const user: AuthUser = {
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      role: row.role,
+      avatar_color: row.avatar_color,
+      receive_emails: row.receive_emails,
+    };
+    res.json({ user });
+  } catch (err) {
+    console.error('[Auth /login]', err);
+    res.status(500).json({ error: 'Erreur lors de la connexion.' });
   }
-
-  const parsed = loginSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Identifiants invalides.' });
-    return;
-  }
-
-  const row = db
-    .prepare('SELECT * FROM users WHERE LOWER(email) = ?')
-    .get(parsed.data.email) as (AuthUser & { password_hash: string }) | undefined;
-
-  if (!row || !(await verifyPassword(parsed.data.password, row.password_hash))) {
-    res.status(401).json({ error: 'Email ou mot de passe incorrect.' });
-    return;
-  }
-
-  const token = signSessionToken(row.id);
-  setSessionCookie(res, token);
-
-  const user: AuthUser = {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar_color: row.avatar_color,
-    receive_emails: row.receive_emails,
-  };
-  res.json({ user });
 });
 
 router.post('/logout', (_req, res) => {
@@ -207,38 +235,48 @@ const createUserSchema = z.object({
 });
 
 router.post('/users', requireAuth, async (req, res) => {
-  const parsed = createUserSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides' });
-    return;
+  try {
+    const parsed = createUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides' });
+      return;
+    }
+    const existing = db
+      .prepare('SELECT id FROM users WHERE LOWER(email) = ?')
+      .get(parsed.data.email);
+    if (existing) {
+      res.status(409).json({ error: 'Un compte existe déjà avec cet email.' });
+      return;
+    }
+    const hash = await hashPassword(parsed.data.password);
+    const info = db
+      .prepare(
+        `INSERT INTO users (name, email, password_hash, role, avatar_color, receive_emails, created_at)
+         VALUES (?, ?, ?, 'admin', ?, ?, ?)`
+      )
+      .run(
+        parsed.data.name,
+        parsed.data.email,
+        hash,
+        parsed.data.avatarColor || '#D97742',
+        parsed.data.receiveEmails === false ? 0 : 1,
+        new Date().toISOString()
+      );
+    const user = db
+      .prepare(
+        'SELECT id, name, email, role, avatar_color, receive_emails, created_at FROM users WHERE id = ?'
+      )
+      .get(info.lastInsertRowid);
+    res.status(201).json({ user });
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      res.status(409).json({ error: 'Un compte existe déjà avec cet email.' });
+      return;
+    }
+    console.error('[Auth POST /users]', err);
+    res.status(500).json({ error: 'Erreur lors de la création du compte.' });
   }
-  const existing = db
-    .prepare('SELECT id FROM users WHERE LOWER(email) = ?')
-    .get(parsed.data.email);
-  if (existing) {
-    res.status(409).json({ error: 'Un compte existe déjà avec cet email.' });
-    return;
-  }
-  const hash = await hashPassword(parsed.data.password);
-  const info = db
-    .prepare(
-      `INSERT INTO users (name, email, password_hash, role, avatar_color, receive_emails, created_at)
-       VALUES (?, ?, ?, 'admin', ?, ?, ?)`
-    )
-    .run(
-      parsed.data.name,
-      parsed.data.email,
-      hash,
-      parsed.data.avatarColor || '#D97742',
-      parsed.data.receiveEmails === false ? 0 : 1,
-      new Date().toISOString()
-    );
-  const user = db
-    .prepare(
-      'SELECT id, name, email, role, avatar_color, receive_emails, created_at FROM users WHERE id = ?'
-    )
-    .get(info.lastInsertRowid);
-  res.status(201).json({ user });
 });
 
 const updateUserSchema = z.object({
@@ -250,62 +288,72 @@ const updateUserSchema = z.object({
 });
 
 router.patch('/users/:id', requireAuth, async (req, res) => {
-  const targetId = Number(req.params.id);
-  if (!Number.isInteger(targetId)) {
-    res.status(400).json({ error: 'ID utilisateur invalide' });
-    return;
-  }
-  const parsed = updateUserSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides' });
-    return;
-  }
+  try {
+    const targetId = Number(req.params.id);
+    if (!Number.isInteger(targetId)) {
+      res.status(400).json({ error: 'ID utilisateur invalide' });
+      return;
+    }
+    const parsed = updateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides' });
+      return;
+    }
 
-  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(targetId) as
-    | (AuthUser & { password_hash: string })
-    | undefined;
-  if (!existing) {
-    res.status(404).json({ error: 'Utilisateur introuvable' });
-    return;
-  }
+    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(targetId) as
+      | (AuthUser & { password_hash: string })
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Utilisateur introuvable' });
+      return;
+    }
 
-  if (parsed.data.email && parsed.data.email !== existing.email.toLowerCase()) {
-    const dup = db
-      .prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?')
-      .get(parsed.data.email, targetId);
-    if (dup) {
+    if (parsed.data.email && parsed.data.email !== existing.email.toLowerCase()) {
+      const dup = db
+        .prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?')
+        .get(parsed.data.email, targetId);
+      if (dup) {
+        res.status(409).json({ error: 'Cet email est déjà utilisé.' });
+        return;
+      }
+    }
+
+    const newHash = parsed.data.password
+      ? await hashPassword(parsed.data.password)
+      : existing.password_hash;
+
+    db.prepare(
+      `UPDATE users
+       SET name = ?, email = ?, password_hash = ?, avatar_color = ?, receive_emails = ?
+       WHERE id = ?`
+    ).run(
+      parsed.data.name ?? existing.name,
+      parsed.data.email ?? existing.email,
+      newHash,
+      parsed.data.avatarColor ?? existing.avatar_color,
+      parsed.data.receiveEmails !== undefined
+        ? parsed.data.receiveEmails
+          ? 1
+          : 0
+        : existing.receive_emails,
+      targetId
+    );
+
+    const updated = db
+      .prepare(
+        'SELECT id, name, email, role, avatar_color, receive_emails, created_at FROM users WHERE id = ?'
+      )
+      .get(targetId);
+    res.json({ user: updated });
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'SQLITE_CONSTRAINT_UNIQUE') {
       res.status(409).json({ error: 'Cet email est déjà utilisé.' });
       return;
     }
+    console.error('[Auth PATCH /users/:id]', err);
+    res.status(500).json({ error: 'Erreur lors de la mise à jour du profil.' });
   }
-
-  const newHash = parsed.data.password
-    ? await hashPassword(parsed.data.password)
-    : existing.password_hash;
-
-  db.prepare(
-    `UPDATE users
-     SET name = ?, email = ?, password_hash = ?, avatar_color = ?, receive_emails = ?
-     WHERE id = ?`
-  ).run(
-    parsed.data.name ?? existing.name,
-    parsed.data.email ?? existing.email,
-    newHash,
-    parsed.data.avatarColor ?? existing.avatar_color,
-    parsed.data.receiveEmails !== undefined
-      ? parsed.data.receiveEmails
-        ? 1
-        : 0
-      : existing.receive_emails,
-    targetId
-  );
-
-  const updated = db
-    .prepare(
-      'SELECT id, name, email, role, avatar_color, receive_emails, created_at FROM users WHERE id = ?'
-    )
-    .get(targetId);
-  res.json({ user: updated });
 });
 
 router.delete('/users/:id', requireAuth, (req, res) => {

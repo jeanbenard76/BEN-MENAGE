@@ -67,6 +67,7 @@ export function SettingsPage({
   const [newColor, setNewColor] = useState('#D97742');
 
   // Inline user profile / password editor
+  const [settingsTab, setSettingsTab] = useState<'email' | 'household' | 'integrations'>('email');
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [editUserName, setEditUserName] = useState('');
   const [editUserEmail, setEditUserEmail] = useState('');
@@ -85,13 +86,18 @@ export function SettingsPage({
   async function handleSaveUserEdit(e: FormEvent, u: User) {
     e.preventDefault();
     if (!editUserName.trim() || !editUserEmail.trim()) return;
+    const pwd = editUserPassword.trim();
+    if (pwd.length > 0 && pwd.length < 6) {
+      onToast('Le nouveau mot de passe doit faire au moins 6 caractères.');
+      return;
+    }
     setSavingUserEdit(true);
     try {
       await api.updateUser(u.id, {
         name: editUserName.trim(),
         email: editUserEmail.trim(),
         avatarColor: editUserColor,
-        ...(editUserPassword.trim().length >= 4 ? { password: editUserPassword.trim() } : {}),
+        ...(pwd.length >= 6 ? { password: pwd } : {}),
       });
       setEditingUserId(null);
       setEditUserPassword('');
@@ -144,6 +150,7 @@ export function SettingsPage({
         default_grace_days: settings.default_grace_days,
         reminder_cooldown_days: settings.reminder_cooldown_days,
         email_include_low_stock: settings.email_include_low_stock,
+        email_daily_global: settings.email_daily_global ?? 'true',
         email_mode: settings.email_mode,
         smtp_host: settings.smtp_host,
         smtp_port: settings.smtp_port,
@@ -286,9 +293,9 @@ export function SettingsPage({
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+    <div className="space-y-5">
+      <div className="hidden lg:block">
+        <h1 className="font-serif-display text-3xl font-bold text-[#1F2421]">
           Rappels &amp; Paramètres
         </h1>
         <p className="text-sm text-[#5D6660] mt-0.5">
@@ -296,7 +303,33 @@ export function SettingsPage({
         </p>
       </div>
 
-      {/* Main settings form */}
+      {/* Clean sub-tabs so Settings is effortless on smartphones instead of a 1000-line scroll */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        {(
+          [
+            { id: 'email', label: '📧 Rappels & Email' },
+            { id: 'household', label: `👥 Foyer (${users.length})` },
+            { id: 'integrations', label: '🍲 Cookidoo & Backup' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setSettingsTab(tab.id)}
+            className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              settingsTab === tab.id
+                ? 'bg-[#1F2421] text-white border-[#1F2421]'
+                : 'bg-white text-[#4C554F] border-[#EAE4DC] hover:border-[#3D7A5E]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Main settings form + email preview & logs */}
+      {settingsTab === 'email' && (
+      <div className="space-y-5">
       <form onSubmit={handleSaveSettings} className="space-y-6">
         {/* Section 1: Automatic email reminder rules */}
         <section className="bg-white rounded-2xl border border-[#EAE4DC] p-5 sm:p-6 space-y-5">
@@ -700,8 +733,11 @@ export function SettingsPage({
           )}
         </section>
       </div>
+      </div>
+      )}
 
       {/* Section 3: Thermomix / Cookidoo Account */}
+      {settingsTab === 'integrations' && (
       <section className="bg-white rounded-2xl border border-[#EAE4DC] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1ECE5] pb-4">
           <div className="flex items-center gap-2.5">
@@ -817,8 +853,10 @@ export function SettingsPage({
           </div>
         </form>
       </section>
+      )}
 
       {/* Section 4: Household Members */}
+      {settingsTab === 'household' && (
       <section className="bg-white rounded-2xl border border-[#EAE4DC] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1ECE5] pb-4">
           <div className="flex items-center gap-2.5">
@@ -1006,7 +1044,7 @@ export function SettingsPage({
                           key={c}
                           type="button"
                           onClick={() => setEditUserColor(c)}
-                          className={`w-6 h-6 rounded-full cursor-pointer transition ${
+                          className={`w-8 h-8 rounded-full cursor-pointer transition ${
                             editUserColor === c ? 'ring-2 ring-offset-2 ring-[#1F2421]' : ''
                           }`}
                           style={{ backgroundColor: c }}
@@ -1036,8 +1074,10 @@ export function SettingsPage({
           ))}
         </div>
       </section>
+      )}
 
       {/* Safe SQLite hot-backup section */}
+      {settingsTab === 'integrations' && (
       <section className="bg-white rounded-2xl border border-[#EAE4DC] p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-[#EEF5F1] text-[#3D7A5E] flex items-center justify-center shrink-0">
@@ -1062,6 +1102,7 @@ export function SettingsPage({
           Télécharger la base (.db)
         </a>
       </section>
+      )}
     </div>
   );
 }

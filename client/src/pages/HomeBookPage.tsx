@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { copyTextSafe, getLocalTodayDateStr } from '../utils/ui';
+import { copyTextSafe, getLocalTodayDateStr, useModalBehavior } from '../utils/ui';
 import type {
   Checklist,
   DeadlineCategory,
@@ -95,6 +95,10 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
   const [newClTitle, setNewClTitle] = useState('');
   const [newClEmoji, setNewClEmoji] = useState('🧳');
   const [newClDesc, setNewClDesc] = useState('');
+  const [optimisticChecks, setOptimisticChecks] = useState<Record<number, boolean>>({});
+
+  useModalBehavior(() => setDeadlineModalOpen(false), deadlineModalOpen);
+  useModalBehavior(() => setNoteModalOpen(false), noteModalOpen);
 
   const alertDeadlinesCount = data.deadlines.filter(
     (d) => !d.completed && (d.status === 'overdue' || d.status === 'upcoming')
@@ -290,13 +294,21 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
     }
   }
 
-  // ---- Checklist handlers ----
+  // ---- Checklist handlers (with optimistic check-off for snappy 4G UX) ----
   async function handleToggleChecklistItem(itemId: number, currentChecked: boolean) {
+    const nextVal = !currentChecked;
+    setOptimisticChecks((prev) => ({ ...prev, [itemId]: nextVal }));
     try {
-      await api.updateChecklistItem(itemId, { checked: !currentChecked });
+      await api.updateChecklistItem(itemId, { checked: nextVal });
       await onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur');
+    } finally {
+      setOptimisticChecks((prev) => {
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      });
     }
   }
 
@@ -412,7 +424,7 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
       </div>
 
       {/* Sub-navigation pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
         {(
           [
             {
@@ -785,8 +797,8 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
             </form>
           )}
 
-          {/* Checklist selector cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Checklist selector: compact horizontal scroll on mobile, 3-col grid on tablet+ */}
+          <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-0.5 sm:grid sm:grid-cols-3 sm:overflow-visible">
             {data.checklists.map((cl) => {
               const active = cl.id === activeChecklist?.id;
               const pct =
@@ -796,7 +808,7 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
                   key={cl.id}
                   type="button"
                   onClick={() => setActiveChecklistId(cl.id)}
-                  className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+                  className={`shrink-0 w-44 sm:w-auto text-left p-3.5 sm:p-4 rounded-2xl border transition cursor-pointer ${
                     active
                       ? 'bg-[#1F2421] text-white border-[#1F2421] shadow-sm'
                       : 'bg-white text-[#1F2421] border-[#EAE4DC] hover:border-[#3D7A5E]'
@@ -920,45 +932,52 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
                         {section}
                       </div>
                       <div className="divide-y divide-[#F4F0EA] border border-[#EAE4DC] rounded-xl overflow-hidden">
-                        {items.map((item) => (
-                          <div
-                            key={item.id}
-                            className={`px-3.5 py-2.5 flex items-center justify-between gap-3 transition ${
-                              item.checked ? 'bg-[#FAF8F5]/75 opacity-70' : 'bg-white hover:bg-[#FCFAF7]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleToggleChecklistItem(item.id, item.checked)}
-                              className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                        {items.map((item) => {
+                          const isChecked =
+                            optimisticChecks[item.id] !== undefined
+                              ? optimisticChecks[item.id]
+                              : item.checked;
+                          return (
+                            <div
+                              key={item.id}
+                              className={`px-3.5 py-2.5 flex items-center justify-between gap-2 transition ${
+                                isChecked ? 'bg-[#FAF8F5]/75 opacity-70' : 'bg-white hover:bg-[#FCFAF7]'
+                              }`}
                             >
-                              <span
-                                className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border transition ${
-                                  item.checked
-                                    ? 'bg-[#3D7A5E] border-[#3D7A5E] text-white'
-                                    : 'border-[#C8C0B4] bg-white'
-                                }`}
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleChecklistItem(item.id, isChecked)}
+                                className="flex items-center gap-3 min-w-0 flex-1 py-1 text-left cursor-pointer"
                               >
-                                {item.checked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                              </span>
-                              <span
-                                className={`text-sm ${
-                                  item.checked ? 'line-through text-[#6B746E]' : 'text-[#1F2421]'
-                                }`}
+                                <span
+                                  className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border-2 transition ${
+                                    isChecked
+                                      ? 'bg-[#3D7A5E] border-[#3D7A5E] text-white'
+                                      : 'border-[#C8C0B4] bg-white'
+                                  }`}
+                                >
+                                  {isChecked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+                                </span>
+                                <span
+                                  className={`text-sm ${
+                                    isChecked ? 'line-through text-[#6B746E]' : 'text-[#1F2421]'
+                                  }`}
+                                >
+                                  {item.label}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteChecklistItem(item.id)}
+                                aria-label={`Supprimer ${item.label}`}
+                                className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer shrink-0"
+                                title="Supprimer"
                               >
-                                {item.label}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteChecklistItem(item.id)}
-                              className="p-1 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
-                              title="Supprimer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ))}
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   ))
@@ -971,22 +990,31 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
 
       {/* ===================== DEADLINE MODAL ===================== */}
       {deadlineModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4">
-          <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-            <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDeadlineModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between shrink-0">
               <h3 className="font-serif-display text-lg font-bold text-[#1F2421]">
                 {editingDeadline ? 'Modifier l’échéance' : 'Nouvelle échéance / garantie'}
               </h3>
               <button
                 type="button"
                 onClick={() => setDeadlineModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
+                aria-label="Fermer"
+                className="p-2 -mr-1 rounded-xl text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveDeadline} className="p-5 space-y-4">
+            <form onSubmit={handleSaveDeadline} className="p-5 space-y-4 overflow-y-auto flex-1">
               <div>
                 <label className="block text-xs font-semibold text-[#4C554F] mb-1">Titre *</label>
                 <input
@@ -1145,22 +1173,31 @@ export function HomeBookPage({ data, onRefresh, onToast }: HomeBookPageProps) {
 
       {/* ===================== APARTMENT NOTE MODAL ===================== */}
       {noteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4">
-          <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-            <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setNoteModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between shrink-0">
               <h3 className="font-serif-display text-lg font-bold text-[#1F2421]">
                 {editingNote ? 'Modifier la fiche' : 'Nouvelle fiche pratique'}
               </h3>
               <button
                 type="button"
                 onClick={() => setNoteModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
+                aria-label="Fermer"
+                className="p-2 -mr-1 rounded-xl text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveNote} className="p-5 space-y-4">
+            <form onSubmit={handleSaveNote} className="p-5 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#4C554F] mb-1">Titre *</label>

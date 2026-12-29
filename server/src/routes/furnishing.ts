@@ -123,7 +123,7 @@ router.post('/import-url', async (req, res) => {
 });
 
 const constraintSchema = z.object({
-  category: z.string().trim().min(1).max(40),
+  category: z.enum(FURNISHING_CATEGORIES),
   max_length_cm: z.number().positive().max(2000).nullable().optional().default(null),
   max_depth_cm: z.number().positive().max(2000).nullable().optional().default(null),
   max_height_cm: z.number().positive().max(2000).nullable().optional().default(null),

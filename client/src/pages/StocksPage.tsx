@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Check,
   Minus,
@@ -43,6 +43,7 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
 
   // Quick inline numeric input when user taps directly on the quantity badge
   const [quickQtyId, setQuickQtyId] = useState<number | null>(null);
+  const quickQtySubmittedRef = useRef(false);
   const [quickQtyVal, setQuickQtyVal] = useState('');
 
   // Full inline card editor
@@ -577,24 +578,24 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
                         )}
                       </div>
 
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => startEdit(item)}
                           aria-label={`Modifier ${item.name}`}
-                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] cursor-pointer"
                           title="Modifier"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDelete(item)}
                           aria-label={`Supprimer ${item.name}`}
-                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
                           title="Supprimer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -607,7 +608,7 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
                           onClick={() => void applyQuantity(item, qty - 1)}
                           disabled={qty <= 0}
                           aria-label="Retirer 1 du stock"
-                          className="w-8 h-8 rounded-lg bg-white border border-[#DDD6CC] hover:border-[#3D7A5E] active:scale-90 flex items-center justify-center text-[#1F2421] cursor-pointer disabled:opacity-35"
+                          className="w-9 h-9 rounded-xl bg-white border border-[#DDD6CC] hover:border-[#3D7A5E] active:scale-90 flex items-center justify-center text-[#1F2421] cursor-pointer disabled:opacity-35"
                         >
                           <Minus className="w-4 h-4" />
                         </button>
@@ -616,6 +617,7 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
                           <form
                             onSubmit={(e) => {
                               e.preventDefault();
+                              quickQtySubmittedRef.current = true;
                               const n = Number(quickQtyVal.replace(',', '.'));
                               setQuickQtyId(null);
                               if (Number.isFinite(n) && n >= 0) void applyQuantity(item, n);
@@ -629,6 +631,10 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
                               value={quickQtyVal}
                               onChange={(e) => setQuickQtyVal(e.target.value)}
                               onBlur={() => {
+                                if (quickQtySubmittedRef.current) {
+                                  quickQtySubmittedRef.current = false;
+                                  return;
+                                }
                                 const n = Number(quickQtyVal.replace(',', '.'));
                                 setQuickQtyId(null);
                                 if (Number.isFinite(n) && n >= 0) void applyQuantity(item, n);
@@ -640,11 +646,12 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
                           <button
                             type="button"
                             onClick={() => {
+                              quickQtySubmittedRef.current = false;
                               setQuickQtyId(item.id);
                               setQuickQtyVal(String(qty));
                             }}
                             title="Clique pour saisir la quantité exacte"
-                            className="min-w-[74px] px-2.5 py-1 rounded-lg hover:bg-white text-center cursor-pointer transition"
+                            className="min-w-[74px] px-2.5 py-1.5 rounded-lg hover:bg-white text-center cursor-pointer transition"
                           >
                             <span
                               className={`text-sm font-bold ${
@@ -667,7 +674,7 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
                           type="button"
                           onClick={() => void applyQuantity(item, qty + 1)}
                           aria-label="Ajouter 1 au stock"
-                          className="w-8 h-8 rounded-lg bg-white border border-[#DDD6CC] hover:border-[#3D7A5E] active:scale-90 flex items-center justify-center text-[#1F2421] cursor-pointer"
+                          className="w-9 h-9 rounded-xl bg-white border border-[#DDD6CC] hover:border-[#3D7A5E] active:scale-90 flex items-center justify-center text-[#1F2421] cursor-pointer"
                         >
                           <Plus className="w-4 h-4" />
                         </button>
@@ -678,18 +685,29 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
                       </span>
                     </div>
 
-                    <div className="mt-3 pt-3 border-t border-[#F4F0EA] flex flex-wrap items-center justify-between gap-2">
-                      {/* 3-state status selector */}
-                      <div className="inline-flex rounded-xl bg-[#F5F2EC] p-0.5">
+                    <div className="mt-3 pt-3 border-t border-[#F4F0EA] flex items-center justify-between gap-2">
+                      {/* 3-state status selector (short labels on <sm so footer stays 1 crisp row) */}
+                      <div className="inline-flex rounded-xl bg-[#F5F2EC] p-0.5 shrink-0">
                         {(
                           [
-                            { id: 'ok', label: 'En stock', activeClass: 'bg-[#3D7A5E] text-white' },
+                            {
+                              id: 'ok',
+                              label: 'En stock',
+                              shortLabel: 'OK',
+                              activeClass: 'bg-[#3D7A5E] text-white',
+                            },
                             {
                               id: 'low',
                               label: 'Bientôt vide',
+                              shortLabel: 'Bas',
                               activeClass: 'bg-[#D4942A] text-white',
                             },
-                            { id: 'out', label: 'Épuisé', activeClass: 'bg-[#C84B4B] text-white' },
+                            {
+                              id: 'out',
+                              label: 'Épuisé',
+                              shortLabel: 'Vide',
+                              activeClass: 'bg-[#C84B4B] text-white',
+                            },
                           ] as const
                         ).map((st) => (
                           <button
@@ -702,29 +720,30 @@ export function StocksPage({ items, rooms, onRefresh, onToast }: StocksPageProps
                                 : 'text-[#5D6660] hover:text-[#1F2421]'
                             }`}
                           >
-                            {st.label}
+                            <span className="sm:hidden">{st.shortLabel}</span>
+                            <span className="hidden sm:inline">{st.label}</span>
                           </button>
                         ))}
                       </div>
 
                       {/* Add to shopping list button */}
                       {item.in_shopping_list ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#EEF5F1] text-[#2E5F48]">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#EEF5F1] text-[#2E5F48] shrink-0">
                           <Check className="w-3.5 h-3.5" />
-                          Dans les courses
+                          <span>En courses</span>
                         </span>
                       ) : (
                         <button
                           type="button"
                           onClick={() => void handleSendToShopping(item)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition active:scale-95 cursor-pointer ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition active:scale-95 cursor-pointer shrink-0 ${
                             item.status !== 'ok'
                               ? 'bg-[#1F2421] text-white hover:bg-[#3D7A5E]'
                               : 'bg-[#F6F3EE] text-[#4C554F] hover:bg-[#EAE4DC]'
                           }`}
                         >
                           <ShoppingCart className="w-3.5 h-3.5" />
-                          Aux courses
+                          <span>Courses</span>
                         </button>
                       )}
                     </div>

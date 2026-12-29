@@ -736,8 +736,10 @@ function seedInitialData(): void {
   const insertSetting = db.prepare(
     'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)'
   );
+  const encKey = getEncryptionSecret();
   for (const [k, v] of Object.entries(defaultSettings)) {
-    insertSetting.run(k, v);
+    const valToStore = ENCRYPTED_SETTING_KEYS.has(k) && v ? encryptSecret(v, encKey) : v;
+    insertSetting.run(k, valToStore);
   }
 
   // 2. Seed rooms mapped precisely onto the 576x353 uploaded floor plan
@@ -1466,11 +1468,14 @@ function seedInitialData(): void {
     ];
 
     const insertStock = db.prepare(`
-      INSERT INTO stock_items (name, category, room_id, status, default_quantity, notes, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO stock_items (name, category, room_id, status, current_quantity, min_quantity, unit, default_quantity, notes, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const s of stocks) {
-      insertStock.run(s.name, s.category, s.room_id, s.status, s.qty, s.notes, nowIso);
+      const m = s.qty.trim().match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+      const unit = m ? m[2].trim() : '';
+      const initQty = s.status === 'out' ? 0 : s.status === 'low' ? 1 : 2;
+      insertStock.run(s.name, s.category, s.room_id, s.status, initQty, 1, unit, s.qty, s.notes, nowIso);
     }
   }
 }

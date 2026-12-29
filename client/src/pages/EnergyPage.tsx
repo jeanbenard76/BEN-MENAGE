@@ -68,6 +68,11 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
 
   // New custom tariff form
   const [showAddTariff, setShowAddTariff] = useState(false);
+  const [showSimulatorMobile, setShowSimulatorMobile] = useState(false);
+  // Tap-to-inspect states for touch-friendly Energy charts
+  const [selectedHour, setSelectedHour] = useState<number | null>(null);
+  const [selectedHeat, setSelectedHeat] = useState<{ dow: number; hour: number } | null>(null);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [tName, setTName] = useState('');
   const [tProvider, setTProvider] = useState('');
   const [tType, setTType] = useState<'base' | 'hphc' | 'tempo' | 'weekend'>('base');
@@ -323,7 +328,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
       </div>
 
       {/* Sub-navigation */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
         {[
           { id: 'overview' as const, label: 'Abonnements & Conseils', icon: Award },
           { id: 'profiles' as const, label: 'Courbe & Profils', icon: BarChart3 },
@@ -492,21 +497,32 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
             </div>
           </div>
 
-          {/* Interactive "What-If" Simulator Controls */}
+          {/* Interactive "What-If" Simulator Controls (collapsible on mobile to keep Comparator above fold) */}
           <div className="bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSimulatorMobile((v) => !v)}
+                className="flex items-center gap-2 text-left cursor-pointer md:cursor-default"
+              >
                 <Sliders className="w-4 h-4 text-[#3D7A5E]" />
                 <h2 className="font-serif-display text-base sm:text-lg font-bold text-[#1F2421]">
-                  Simulateur d’optimisation en direct
+                  Simulateur en direct ({powerKva} kVA)
                 </h2>
-              </div>
-              <span className="text-xs text-[#6B746E]">
-                Période analysée : {analytics.summary.dateFrom} → {analytics.summary.dateTo}
+                <span className="md:hidden text-[11px] font-semibold text-[#3D7A5E] bg-[#EEF5F1] px-2 py-0.5 rounded-full">
+                  {showSimulatorMobile ? 'Masquer' : 'Régler'}
+                </span>
+              </button>
+              <span className="text-[11px] sm:text-xs text-[#6B746E]">
+                {analytics.summary.dateFrom} → {analytics.summary.dateTo}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+            <div
+              className={`${
+                showSimulatorMobile ? 'grid' : 'hidden'
+              } md:grid grid-cols-1 md:grid-cols-5 gap-4`}
+            >
               {/* Power kVA selector */}
               <div>
                 <label className="block text-xs font-semibold text-[#4C554F] mb-1.5">
@@ -628,12 +644,12 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                   Classés du moins cher au plus cher sur la base de ta courbe de charge réelle.
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <input
                   type="date"
                   value={dateFrom}
                   onChange={(e) => setDateFrom(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-[#EAE4DC] text-xs"
+                  className="compact-input px-2.5 py-1.5 rounded-lg border border-[#EAE4DC] text-xs"
                   title="Date début"
                 />
                 <span className="text-[#7A837D]">→</span>
@@ -641,7 +657,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                   type="date"
                   value={dateTo}
                   onChange={(e) => setDateTo(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-[#EAE4DC] text-xs"
+                  className="compact-input px-2.5 py-1.5 rounded-lg border border-[#EAE4DC] text-xs"
                   title="Date fin"
                 />
               </div>
@@ -827,16 +843,15 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
       {/* ==================== TAB 2: LOAD CURVE & PROFILES ==================== */}
       {subTab === 'profiles' && analytics && analytics.hasData && (
         <div className="space-y-5">
-          {/* 24h Hourly Profile */}
-          <div className="bg-white rounded-2xl border border-[#EAE4DC] p-5 space-y-4">
+          {/* 24h Hourly Profile (horizontally scrollable on mobile + tap-to-inspect!) */}
+          <div className="bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-serif-display text-lg font-bold text-[#1F2421]">
                   Profil horaire moyen (24h)
                 </h2>
                 <p className="text-xs text-[#6B746E]">
-                  Puissance moyenne par heure de la journée (vert = Heures Creuses, ambre = Heures
-                  Pleines).
+                  Touche une barre pour lire la puissance exacte (vert = HC, ambre = HP).
                 </p>
               </div>
               <div className="flex items-center gap-3 text-xs">
@@ -849,116 +864,203 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
               </div>
             </div>
 
-            <div className="grid grid-cols-12 sm:grid-cols-24 gap-1 items-end h-44 pt-4">
-              {analytics.hourlyProfile.map((h) => {
-                const pct = Math.max(4, Math.round((h.avgPowerW / maxHourlyW) * 100));
-                return (
-                  <div
-                    key={h.hour}
-                    className="flex flex-col items-center gap-1 h-full justify-end group"
-                    title={`${String(h.hour).padStart(2, '0')}h : moy. ${h.avgPowerW} W (pic ${h.maxPowerW} W) — ${h.isHc ? 'HC' : 'HP'}`}
-                  >
-                    <div className="text-[9px] text-[#7A837D] opacity-0 group-hover:opacity-100 transition">
-                      {h.avgPowerW}W
-                    </div>
-                    <div
-                      className={`w-full rounded-t-md transition-all ${
-                        h.isHc ? 'bg-[#3D7A5E]' : 'bg-[#D4942A]'
-                      }`}
-                      style={{ height: `${pct}%` }}
-                    />
-                    <span className="text-[10px] text-[#6B746E] font-medium">
-                      {String(h.hour).padStart(2, '0')}
-                    </span>
-                  </div>
-                );
-              })}
+            {(() => {
+              const activeH =
+                selectedHour !== null
+                  ? analytics.hourlyProfile.find((x) => x.hour === selectedHour)
+                  : null;
+              return activeH ? (
+                <div className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-[#1F2421]">
+                    {String(activeH.hour).padStart(2, '0')}h00 –{' '}
+                    {String((activeH.hour + 1) % 24).padStart(2, '0')}h00 ({activeH.isHc ? 'HC' : 'HP'})
+                  </span>
+                  <span className="text-[#3F4842]">
+                    Moyenne <strong>{activeH.avgPowerW} W</strong> · Pic{' '}
+                    <strong>{activeH.maxPowerW} W</strong>
+                  </span>
+                </div>
+              ) : null;
+            })()}
+
+            <div className="overflow-x-auto no-scrollbar pb-1">
+              <div className="flex items-end gap-1 h-44 pt-4 min-w-[520px]">
+                {analytics.hourlyProfile.map((h) => {
+                  const pct = Math.max(4, Math.round((h.avgPowerW / maxHourlyW) * 100));
+                  const isSel = selectedHour === h.hour;
+                  return (
+                    <button
+                      key={h.hour}
+                      type="button"
+                      onClick={() => setSelectedHour(isSel ? null : h.hour)}
+                      className="flex-1 flex flex-col items-center gap-1 h-full justify-end group cursor-pointer focus:outline-none"
+                      title={`${String(h.hour).padStart(2, '0')}h : moy. ${h.avgPowerW} W (pic ${h.maxPowerW} W) — ${h.isHc ? 'HC' : 'HP'}`}
+                    >
+                      <div
+                        className={`text-[9px] font-semibold transition ${
+                          isSel
+                            ? 'text-[#1F2421] opacity-100'
+                            : 'text-[#7A837D] opacity-0 group-hover:opacity-100'
+                        }`}
+                      >
+                        {h.avgPowerW}W
+                      </div>
+                      <div
+                        className={`w-full rounded-t-md transition-all ${
+                          h.isHc ? 'bg-[#3D7A5E]' : 'bg-[#D4942A]'
+                        } ${isSel ? 'ring-2 ring-[#1F2421] ring-offset-1' : ''}`}
+                        style={{ height: `${pct}%` }}
+                      />
+                      <span
+                        className={`text-[10px] font-medium ${
+                          isSel ? 'text-[#1F2421] font-bold' : 'text-[#6B746E]'
+                        }`}
+                      >
+                        {String(h.hour).padStart(2, '0')}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* 7x24 Heatmap */}
+          {/* 7x24 Heatmap (tap-to-inspect + color legend) */}
           {analytics.hasLoadCurve && (
-            <div className="bg-white rounded-2xl border border-[#EAE4DC] p-5 space-y-3 overflow-x-auto">
-              <div>
-                <h2 className="font-serif-display text-lg font-bold text-[#1F2421]">
-                  Carte de chaleur (Jour × Heure)
-                </h2>
-                <p className="text-xs text-[#6B746E]">
-                  Repère immédiatement tes créneaux les plus énergivores sur la semaine.
-                </p>
+            <div className="bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-serif-display text-lg font-bold text-[#1F2421]">
+                    Carte de chaleur (Jour × Heure)
+                  </h2>
+                  <p className="text-xs text-[#6B746E]">
+                    Touche une case pour voir la puissance moyenne du créneau.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 text-[10px] text-[#6B746E]">
+                  <span>Faible</span>
+                  <span className="w-3.5 h-3.5 rounded bg-[#EEF5F1]" />
+                  <span className="w-3.5 h-3.5 rounded bg-[#BCE0CD]" />
+                  <span className="w-3.5 h-3.5 rounded bg-[#F5D69B]" />
+                  <span className="w-3.5 h-3.5 rounded bg-[#E69B6B]" />
+                  <span className="w-3.5 h-3.5 rounded bg-[#C84B4B]" />
+                  <span>Fort</span>
+                </div>
               </div>
 
-              <div className="min-w-[600px] space-y-1">
-                <div className="grid grid-cols-[42px_repeat(24,1fr)] gap-1 text-[10px] text-[#7A837D] text-center">
-                  <div />
-                  {Array.from({ length: 24 }, (_, h) => (
-                    <div key={h}>{String(h).padStart(2, '0')}</div>
+              {selectedHeat && (() => {
+                const dayLabel = DOW_ROWS.find((d) => d.dow === selectedHeat.dow)?.label || '';
+                const cell = analytics.heatmap.find(
+                  (c) => c.dow === selectedHeat.dow && c.hour === selectedHeat.hour
+                );
+                return (
+                  <div className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] text-xs flex items-center justify-between">
+                    <span className="font-bold text-[#1F2421]">
+                      {dayLabel} · {String(selectedHeat.hour).padStart(2, '0')}h00
+                    </span>
+                    <span className="font-semibold text-[#2E5F48]">{cell?.avgPowerW || 0} W moy.</span>
+                  </div>
+                );
+              })()}
+
+              <div className="overflow-x-auto pb-1">
+                <div className="min-w-[600px] space-y-1">
+                  <div className="grid grid-cols-[42px_repeat(24,1fr)] gap-1 text-[10px] text-[#7A837D] text-center">
+                    <div />
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <div key={h}>{String(h).padStart(2, '0')}</div>
+                    ))}
+                  </div>
+                  {DOW_ROWS.map((row) => (
+                    <div
+                      key={row.dow}
+                      className="grid grid-cols-[42px_repeat(24,1fr)] gap-1 items-center"
+                    >
+                      <div className="text-xs font-semibold text-[#4C554F]">{row.label}</div>
+                      {Array.from({ length: 24 }, (_, h) => {
+                        const cell = analytics.heatmap.find((c) => c.dow === row.dow && c.hour === h);
+                        const w = cell?.avgPowerW || 0;
+                        const ratio = w / maxHeatW;
+                        const isSel = selectedHeat?.dow === row.dow && selectedHeat?.hour === h;
+                        const bg =
+                          ratio < 0.2
+                            ? 'bg-[#EEF5F1]'
+                            : ratio < 0.4
+                            ? 'bg-[#BCE0CD]'
+                            : ratio < 0.65
+                            ? 'bg-[#F5D69B]'
+                            : ratio < 0.85
+                            ? 'bg-[#E69B6B]'
+                            : 'bg-[#C84B4B]';
+                        return (
+                          <button
+                            key={h}
+                            type="button"
+                            onClick={() => setSelectedHeat(isSel ? null : { dow: row.dow, hour: h })}
+                            title={`${row.label} ${String(h).padStart(2, '0')}h : ${w} W moy.`}
+                            className={`h-6 rounded ${bg} transition hover:ring-2 hover:ring-[#1F2421] cursor-pointer ${
+                              isSel ? 'ring-2 ring-[#1F2421]' : ''
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
                   ))}
                 </div>
-                {DOW_ROWS.map((row) => (
-                  <div
-                    key={row.dow}
-                    className="grid grid-cols-[42px_repeat(24,1fr)] gap-1 items-center"
-                  >
-                    <div className="text-xs font-semibold text-[#4C554F]">{row.label}</div>
-                    {Array.from({ length: 24 }, (_, h) => {
-                      const cell = analytics.heatmap.find((c) => c.dow === row.dow && c.hour === h);
-                      const w = cell?.avgPowerW || 0;
-                      const ratio = w / maxHeatW;
-                      const bg =
-                        ratio < 0.2
-                          ? 'bg-[#EEF5F1]'
-                          : ratio < 0.4
-                          ? 'bg-[#BCE0CD]'
-                          : ratio < 0.65
-                          ? 'bg-[#F5D69B]'
-                          : ratio < 0.85
-                          ? 'bg-[#E69B6B]'
-                          : 'bg-[#C84B4B]';
-                      return (
-                        <div
-                          key={h}
-                          title={`${row.label} ${String(h).padStart(2, '0')}h : ${w} W moy.`}
-                          className={`h-6 rounded ${bg} transition hover:ring-2 hover:ring-[#1F2421]`}
-                        />
-                      );
-                    })}
-                  </div>
-                ))}
               </div>
             </div>
           )}
 
           {/* Daily Evolution + Weekday Profile */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {/* Daily series (last 45 days) */}
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-[#EAE4DC] p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            {/* Daily series (last 45 days, tap-to-inspect!) */}
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-serif-display text-base font-bold text-[#1F2421]">
-                  Consommation journalière (derniers jours)
+                  Consommation journalière
                 </h2>
                 <span className="text-[11px] text-[#7A837D]">
-                  Points rouges = pics anormaux
+                  Touche un jour · points rouges = pics
                 </span>
               </div>
+              {selectedDay && (() => {
+                const d = analytics.dailySeries.find((x) => x.date === selectedDay);
+                if (!d) return null;
+                return (
+                  <div className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-[#1F2421]">
+                      {d.date} {d.isAnomaly ? '⚠️ Pic inhabituel' : ''}
+                    </span>
+                    <span className="text-[#3F4842]">
+                      <strong>{d.kwh} kWh</strong> (HC {d.hcKwh} / HP {d.hpKwh}) · Tempo{' '}
+                      <strong>{d.tempoColor}</strong>
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="flex items-end gap-1 h-40 overflow-x-auto pb-2">
                 {analytics.dailySeries.slice(-45).map((d) => {
                   const totalPct = Math.max(4, Math.round((d.kwh / maxDailyKwh) * 100));
                   const hcRatio = d.kwh > 0 ? (d.hcKwh / d.kwh) * 100 : 0;
+                  const isSel = selectedDay === d.date;
                   return (
-                    <div
+                    <button
                       key={d.date}
-                      className="flex-1 min-w-[8px] h-full flex flex-col justify-end items-center gap-1"
+                      type="button"
+                      onClick={() => setSelectedDay(isSel ? null : d.date)}
+                      className="flex-1 min-w-[10px] h-full flex flex-col justify-end items-center gap-1 cursor-pointer focus:outline-none"
                       title={`${d.date} : ${d.kwh} kWh (HC ${d.hcKwh} / HP ${d.hpKwh}) • Tempo ${d.tempoColor}${d.isAnomaly ? ' ⚠️ Pic inhabituel' : ''}`}
                     >
                       {d.isAnomaly && <span className="w-1.5 h-1.5 rounded-full bg-[#C84B4B]" />}
                       <div
-                        className="w-full rounded-t overflow-hidden flex flex-col justify-end bg-[#D4942A]"
+                        className={`w-full rounded-t overflow-hidden flex flex-col justify-end bg-[#D4942A] ${
+                          isSel ? 'ring-2 ring-[#1F2421]' : ''
+                        }`}
                         style={{ height: `${totalPct}%` }}
                       >
                         <div className="w-full bg-[#3D7A5E]" style={{ height: `${hcRatio}%` }} />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -1115,7 +1217,15 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleClearData(false)}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        'Effacer définitivement TOUTES tes données de consommation énergie ?'
+                      )
+                    ) {
+                      void handleClearData(false);
+                    }
+                  }}
                   disabled={busy}
                   className="px-3 py-2 rounded-xl text-xs text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
                 >

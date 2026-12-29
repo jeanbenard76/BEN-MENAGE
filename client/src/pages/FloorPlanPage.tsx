@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { CheckCircle2, Plus } from 'lucide-react';
 import type { Room, Task, User } from '../types';
 import { FloorPlanInteractive } from '../components/FloorPlanInteractive';
@@ -27,35 +28,46 @@ export function FloorPlanPage({
   onEditTask,
   onCreateTask,
 }: FloorPlanPageProps) {
+  const inspectorRef = useRef<HTMLDivElement | null>(null);
   const selectedRoom = rooms.find((r) => r.id === selectedRoomId) || rooms[0];
   const roomTasks = tasks
     .filter((t) => t.room_id === selectedRoom?.id)
     .sort((a, b) => a.days_until_due - b.days_until_due);
 
+  function handleRoomSelect(roomId: string, scrollOnMobile = false) {
+    onSelectRoom(roomId);
+    if (scrollOnMobile && window.innerWidth < 1280) {
+      window.setTimeout(() => {
+        inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  }
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* Page header */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="hidden lg:block font-serif-display text-3xl font-bold text-[#1F2421]">
             Plan de l’appartement
           </h1>
-          <p className="text-sm text-[#5D6660] mt-0.5">
-            Visualise d’un coup d’œil la propreté de chaque pièce et gère ses tâches.
+          <p className="text-xs sm:text-sm text-[#5D6660] lg:mt-0.5 truncate">
+            Touche une pièce pour voir et valider ses tâches.
           </p>
         </div>
         <button
           type="button"
           onClick={() => onCreateTask(selectedRoom?.id)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold transition cursor-pointer"
+          className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold transition cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          Ajouter dans {selectedRoom?.name || 'une pièce'}
+          <span className="sm:hidden">{selectedRoom?.name || 'Tâche'}</span>
+          <span className="hidden sm:inline">Ajouter dans {selectedRoom?.name || 'une pièce'}</span>
         </button>
       </div>
 
-      {/* Quick room pills (super handy on mobile too) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      {/* Single unified room selector strip */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
         {rooms.map((r) => {
           const active = r.id === selectedRoom?.id;
           const dotColor =
@@ -68,8 +80,8 @@ export function FloorPlanPage({
             <button
               key={r.id}
               type="button"
-              onClick={() => onSelectRoom(r.id)}
-              className={`shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              onClick={() => handleRoomSelect(r.id, false)}
+              className={`shrink-0 inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 active
                   ? 'bg-[#1F2421] text-white border-[#1F2421]'
                   : 'bg-white text-[#3F4842] border-[#E5DFD6] hover:border-[#3D7A5E]'
@@ -86,18 +98,22 @@ export function FloorPlanPage({
       </div>
 
       {/* Main 2-column split */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-start">
         <div className="xl:col-span-7">
           <FloorPlanInteractive
             rooms={rooms}
             selectedRoomId={selectedRoom?.id || null}
-            onSelectRoom={onSelectRoom}
+            onSelectRoom={(id) => handleRoomSelect(id, true)}
+            hideMobileChips
           />
         </div>
 
         {/* Selected Room Inspector */}
         {selectedRoom && (
-          <div className="xl:col-span-5 bg-white rounded-2xl border border-[#EAE4DC] shadow-[0_1px_3px_rgba(31,36,33,0.04)] overflow-hidden">
+          <div
+            ref={inspectorRef}
+            className="scroll-mt-20 xl:col-span-5 bg-white rounded-2xl border border-[#EAE4DC] shadow-[0_1px_3px_rgba(31,36,33,0.04)] overflow-hidden"
+          >
             <div className="px-5 py-4 border-b border-[#F1ECE5] bg-[#FAF8F5]/70 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-white border border-[#EAE4DC] flex items-center justify-center text-[#3D7A5E]">
@@ -134,7 +150,7 @@ export function FloorPlanPage({
               </button>
             </div>
 
-            <div className="p-4 space-y-3 max-h-[600px] overflow-y-auto">
+            <div className="p-3.5 sm:p-4 space-y-2.5 sm:space-y-3 xl:max-h-[600px] xl:overflow-y-auto">
               {roomTasks.length === 0 ? (
                 <div className="py-10 text-center">
                   <CheckCircle2 className="w-9 h-9 text-[#3D7A5E] mx-auto mb-2 opacity-75" />

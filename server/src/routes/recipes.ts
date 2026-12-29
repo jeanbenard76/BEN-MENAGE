@@ -299,9 +299,21 @@ const recipeBodySchema = z.object({
   menu_servings: z.number().int().min(1).max(24).optional(),
   is_thermomix: z.boolean().optional().default(false),
   source: z.enum(['manual', 'url', 'cookidoo']).optional().default('manual'),
-  source_url: z.string().trim().max(500).optional().default(''),
+  source_url: z
+    .string()
+    .trim()
+    .max(500)
+    .optional()
+    .default('')
+    .refine((v) => !v || /^https?:\/\//i.test(v), 'URL source invalide (http/https requis)'),
   external_id: z.string().trim().max(100).nullable().optional(),
-  image_url: z.string().trim().max(500).optional().default(''),
+  image_url: z
+    .string()
+    .trim()
+    .max(500)
+    .optional()
+    .default('')
+    .refine((v) => !v || /^https?:\/\//i.test(v), 'URL image invalide (http/https requis)'),
   utensils: z.string().trim().max(300).optional().default(''),
   ingredients: z.array(ingredientSchema).optional(),
 });

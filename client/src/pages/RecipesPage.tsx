@@ -280,29 +280,41 @@ export function RecipesPage({
   }
 
   return (
-    <div className="space-y-5">
-      {/* Header + Global person count selector */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
-            Recettes &amp; Menus
-          </h1>
-          <p className="text-sm text-[#5D6660] mt-0.5">
-            Choisis tes repas, ajuste le nombre de personnes et génère automatiquement la liste de
-            courses.
-          </p>
+    <div className="space-y-4 sm:space-y-5">
+      {/* Header + Global person count selector — compact on mobile */}
+      <div className="space-y-2.5 sm:space-y-0 sm:flex sm:flex-wrap sm:items-end sm:justify-between sm:gap-4">
+        <div className="flex items-center justify-between gap-2 sm:block">
+          <div>
+            <h1 className="hidden lg:block font-serif-display text-3xl font-bold text-[#1F2421]">
+              Recettes &amp; Menus
+            </h1>
+            <p className="text-xs sm:text-sm text-[#5D6660] lg:mt-0.5">
+              <strong>{recipes.length}</strong> recettes · ajuste les convives &amp; génère tes courses
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingRecipe(null);
+              setEditorOpen(true);
+            }}
+            className="sm:hidden shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#3D7A5E] text-white text-xs font-semibold shadow-xs cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Recette
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Global default servings stepper */}
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-[#EAE4DC] shadow-[0_1px_2px_rgba(31,36,33,0.03)]">
             <Users className="w-4 h-4 text-[#3D7A5E]" />
-            <span className="text-xs font-medium text-[#5D6660]">Nous sommes</span>
+            <span className="text-xs font-medium text-[#5D6660]">Pour</span>
             <div className="inline-flex items-center gap-1 bg-[#FAF8F5] border border-[#E5DFD6] rounded-lg px-1 py-0.5">
               <button
                 type="button"
                 onClick={() => onDefaultServingsChange(Math.max(1, defaultServings - 1))}
-                className="p-1 text-[#4C554F] hover:text-[#1F2421] cursor-pointer"
+                className="w-7 h-7 flex items-center justify-center text-[#4C554F] hover:text-[#1F2421] cursor-pointer"
                 title="Moins de personnes"
               >
                 <Minus className="w-3.5 h-3.5" />
@@ -313,24 +325,22 @@ export function RecipesPage({
               <button
                 type="button"
                 onClick={() => onDefaultServingsChange(Math.min(20, defaultServings + 1))}
-                className="p-1 text-[#4C554F] hover:text-[#1F2421] cursor-pointer"
+                className="w-7 h-7 flex items-center justify-center text-[#4C554F] hover:text-[#1F2421] cursor-pointer"
                 title="Plus de personnes"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
-            <span className="text-xs text-[#6B746E] hidden sm:inline">
-              pers.
-            </span>
+            <span className="text-xs text-[#6B746E]">pers.</span>
           </div>
 
           <button
             type="button"
             onClick={() => setThermomixHubOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E6F4EC] hover:bg-[#D4ECDF] text-[#1E593D] border border-[#BFE0CD] text-sm font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#E6F4EC] hover:bg-[#D4ECDF] text-[#1E593D] border border-[#BFE0CD] text-xs sm:text-sm font-semibold transition cursor-pointer"
           >
             <span>🍲</span>
-            Thermomix / Cookidoo
+            <span>Importer / TM</span>
           </button>
 
           <button
@@ -339,7 +349,7 @@ export function RecipesPage({
               setEditingRecipe(null);
               setEditorOpen(true);
             }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Ajouter une recette
@@ -396,79 +406,84 @@ export function RecipesPage({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
             {resolvedMenuEntries.map(({ entry, recipe }) => (
               <div
                 key={entry.id}
-                className="inline-flex flex-wrap items-center gap-1.5 bg-white border border-[#D4E6DC] rounded-xl px-2.5 py-1.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#D4E6DC] rounded-xl px-3 py-2 text-xs"
               >
-                <select
-                  value={entry.day_label}
-                  onChange={(e) =>
-                    void handleUpdateMenuEntry(entry, { day_label: e.target.value })
-                  }
-                  aria-label={`Jour pour ${recipe.title}`}
-                  title="Jour (optionnel)"
-                  className="text-[11px] font-semibold text-[#2E5F48] bg-[#EEF5F1] border border-[#CFE4D8] rounded-lg px-1.5 py-0.5 cursor-pointer focus:outline-none"
-                >
-                  {MENU_DAY_OPTIONS.map((d) => (
-                    <option key={d || 'none'} value={d}>
-                      {d || 'Jour'}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => openDetail(recipe, entry.servings)}
-                  className="font-semibold text-[#1F2421] hover:text-[#3D7A5E] cursor-pointer"
-                >
-                  {recipe.emoji} {recipe.title}
-                </button>
-                <span className="inline-flex items-center gap-1 bg-[#FAF8F5] border border-[#EAE4DC] rounded-lg px-1.5 py-0.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <select
+                    value={entry.day_label}
+                    onChange={(e) =>
+                      void handleUpdateMenuEntry(entry, { day_label: e.target.value })
+                    }
+                    aria-label={`Jour pour ${recipe.title}`}
+                    title="Jour (optionnel)"
+                    className="select-compact text-[11px] font-semibold text-[#2E5F48] bg-[#EEF5F1] border border-[#CFE4D8] rounded-lg px-2 py-1 cursor-pointer focus:outline-none"
+                  >
+                    {MENU_DAY_OPTIONS.map((d) => (
+                      <option key={d || 'none'} value={d}>
+                        {d || 'Jour'}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
-                    onClick={() =>
-                      void handleUpdateMenuEntry(entry, {
-                        servings: Math.max(1, entry.servings - 1),
-                      })
-                    }
-                    className="text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
-                    title="Moins de personnes"
+                    onClick={() => openDetail(recipe, entry.servings)}
+                    className="font-semibold text-[#1F2421] hover:text-[#3D7A5E] cursor-pointer truncate max-w-[190px] sm:max-w-none"
                   >
-                    <Minus className="w-3 h-3" />
+                    {recipe.emoji} {recipe.title}
                   </button>
-                  <span className="font-bold text-[#1F2421] min-w-[34px] text-center">
-                    {entry.servings} p.
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                  <span className="inline-flex items-center gap-0.5 bg-[#FAF8F5] border border-[#EAE4DC] rounded-lg p-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleUpdateMenuEntry(entry, {
+                          servings: Math.max(1, entry.servings - 1),
+                        })
+                      }
+                      className="w-7 h-7 flex items-center justify-center rounded-md text-[#5D6660] hover:bg-white hover:text-[#1F2421] cursor-pointer"
+                      title="Moins de personnes"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="font-bold text-[#1F2421] min-w-[36px] text-center">
+                      {entry.servings} p.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleUpdateMenuEntry(entry, {
+                          servings: Math.min(24, entry.servings + 1),
+                        })
+                      }
+                      className="w-7 h-7 flex items-center justify-center rounded-md text-[#5D6660] hover:bg-white hover:text-[#1F2421] cursor-pointer"
+                      title="Plus de personnes"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      void handleUpdateMenuEntry(entry, {
-                        servings: Math.min(24, entry.servings + 1),
-                      })
-                    }
-                    className="text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
-                    title="Plus de personnes"
+                    onClick={() => void handleAddToMenu(recipe, defaultServings)}
+                    className="h-8 px-2 rounded-lg bg-[#FAF8F5] border border-[#E5DFD6] text-[11px] font-bold text-[#2E5F48] hover:bg-[#EEF5F1] hover:border-[#3D7A5E] transition cursor-pointer"
+                    title="Planifier cette même recette une autre fois (ex. pour un autre nombre de personnes)"
                   >
-                    <Plus className="w-3 h-3" />
+                    +1×
                   </button>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleAddToMenu(recipe, defaultServings)}
-                  className="px-1.5 py-0.5 rounded-md bg-[#FAF8F5] border border-[#E5DFD6] text-[10px] font-bold text-[#2E5F48] hover:bg-[#EEF5F1] hover:border-[#3D7A5E] transition cursor-pointer"
-                  title="Planifier cette même recette une autre fois (ex. pour un autre nombre de personnes)"
-                >
-                  +1×
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleRemoveMenuEntry(entry.id, recipe.title)}
-                  className="text-[#8A938D] hover:text-[#B93838] cursor-pointer"
-                  title="Retirer cette occurrence du menu"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveMenuEntry(entry.id, recipe.title)}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-[#8A938D] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
+                    title="Retirer cette occurrence du menu"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -488,7 +503,7 @@ export function RecipesPage({
           />
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
           {[
             { id: 'all', label: `Toutes (${recipes.length})` },
             {
@@ -677,7 +692,7 @@ export function RecipesPage({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -685,7 +700,7 @@ export function RecipesPage({
                         setShoppingEntries([{ recipe, servings: displayServings }]);
                       }}
                       title="Ajouter les ingrédients aux courses"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[#EEF5F1] text-[#2E5F48] hover:bg-[#3D7A5E] hover:text-white transition cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold bg-[#EEF5F1] text-[#2E5F48] hover:bg-[#3D7A5E] hover:text-white transition cursor-pointer"
                     >
                       <ShoppingCart className="w-3.5 h-3.5" />
                       Courses
@@ -693,7 +708,7 @@ export function RecipesPage({
                     <button
                       type="button"
                       onClick={() => openDetail(recipe)}
-                      className="px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#5D6660] hover:text-[#1F2421] hover:bg-[#EAE4DC]/60 transition cursor-pointer"
+                      className="hidden sm:inline-flex px-2.5 py-2 rounded-xl text-xs font-medium text-[#5D6660] hover:text-[#1F2421] hover:bg-[#EAE4DC]/60 transition cursor-pointer"
                     >
                       Voir
                     </button>
@@ -759,6 +774,7 @@ export function RecipesPage({
                   type="button"
                   onClick={() => {
                     const target = viewingRecipe;
+                    void wakeLock.release();
                     setViewingRecipeId(null);
                     setEditingRecipe(target);
                     setEditorOpen(true);
@@ -905,32 +921,34 @@ export function RecipesPage({
                       .map((step, idx) => {
                         const stepDone = Boolean(checkedSteps[idx]);
                         return (
-                          <li
-                            key={idx}
-                            onClick={() =>
-                              setCheckedSteps((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                            }
-                            className={`flex items-start gap-3 text-sm cursor-pointer rounded-xl p-2 -mx-2 transition ${
-                              stepDone
-                                ? 'bg-[#EEF5F1]/60 text-[#7A837D] line-through'
-                                : 'text-[#2E3530] hover:bg-[#FAF8F5]'
-                            }`}
-                          >
-                            <span
-                              className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                          <li key={idx}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCheckedSteps((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                              }
+                              className={`w-full text-left flex items-start gap-3 text-sm cursor-pointer rounded-xl p-2 -mx-2 transition ${
                                 stepDone
-                                  ? 'bg-[#3D7A5E] text-white'
-                                  : 'bg-[#EEF5F1] text-[#2E5F48]'
+                                  ? 'bg-[#EEF5F1]/60 text-[#7A837D] line-through'
+                                  : 'text-[#2E3530] hover:bg-[#FAF8F5]'
                               }`}
                             >
-                              {stepDone ? '✓' : idx + 1}
-                            </span>
-                            <span className="leading-relaxed">
-                              <ThermomixStepText
-                                text={step}
-                                highlight={viewingRecipe.is_thermomix}
-                              />
-                            </span>
+                              <span
+                                className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                                  stepDone
+                                    ? 'bg-[#3D7A5E] text-white'
+                                    : 'bg-[#EEF5F1] text-[#2E5F48]'
+                                }`}
+                              >
+                                {stepDone ? '✓' : idx + 1}
+                              </span>
+                              <span className="leading-relaxed">
+                                <ThermomixStepText
+                                  text={step}
+                                  highlight={viewingRecipe.is_thermomix}
+                                />
+                              </span>
+                            </button>
                           </li>
                         );
                       })}
@@ -985,9 +1003,9 @@ export function RecipesPage({
                       />
                       <button
                         type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(shareUrl);
-                          onToast('Lien copié !');
+                        onClick={async () => {
+                          const ok = await copyTextSafe(shareUrl);
+                          onToast(ok ? 'Lien copié !' : 'Impossible de copier automatiquement.');
                         }}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1F2421] text-white text-xs font-semibold cursor-pointer"
                       >
@@ -1046,14 +1064,15 @@ export function RecipesPage({
                 onClick={() => {
                   const target = viewingRecipe;
                   const srv = viewServings;
+                  void wakeLock.release();
                   setViewingRecipeId(null);
                   setShoppingFromMenu(false);
                   setShoppingEntries([{ recipe: target, servings: srv }]);
                 }}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold transition cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold transition cursor-pointer"
               >
                 <ShoppingCart className="w-4 h-4" />
-                Ajouter aux courses ({viewServings} pers.)
+                Courses ({viewServings} p.)
               </button>
             </div>
           </div>

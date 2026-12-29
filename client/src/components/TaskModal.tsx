@@ -113,22 +113,23 @@ export function TaskModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+        className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="sticky top-0 bg-white/95 backdrop-blur px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between z-10">
+        <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between shrink-0">
           <h3 className="font-serif-display text-lg font-bold text-[#1F2421]">
             {task ? 'Modifier la tâche' : 'Nouvelle tâche'}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
+            aria-label="Fermer"
+            className="p-2 -mr-1 rounded-xl text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form id="task-modal-form" onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
           {error && (
             <div className="p-3 rounded-xl bg-[#FDECEC] text-[#B93838] text-xs font-medium">
               {error}
@@ -311,28 +312,33 @@ export function TaskModal({
               Envoyer un rappel automatique par email si la deadline est dépassée
             </span>
           </label>
+        </form>
 
-          <div className="flex items-center justify-between pt-2 border-t border-[#F1ECE5]">
-            {task && onDelete ? (
-              confirmDelete ? (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={handleDelete}
-                    className="px-3 py-2 rounded-xl text-xs font-semibold bg-[#C84B4B] text-white hover:bg-[#A63838] cursor-pointer"
-                  >
-                    Confirmer la suppression
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="px-2.5 py-2 rounded-xl text-xs text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
-                  >
-                    Annuler
-                  </button>
-                </div>
-              ) : (
+        <div className="px-5 py-3.5 border-t border-[#F1ECE5] bg-[#FAF8F5]/80 shrink-0">
+          {confirmDelete ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#B93838]">Supprimer cette tâche ?</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-3 py-2 rounded-xl text-xs font-medium text-[#5D6660] bg-white border border-[#DDD6CC] cursor-pointer"
+                >
+                  Non
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleDelete}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#C84B4B] text-white hover:bg-[#A63838] cursor-pointer"
+                >
+                  Oui, supprimer
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              {task && onDelete ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
@@ -341,29 +347,30 @@ export function TaskModal({
                   <Trash2 className="w-4 h-4" />
                   Supprimer
                 </button>
-              )
-            ) : (
-              <div />
-            )}
+              ) : (
+                <div />
+              )}
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl text-sm font-medium text-[#5D6660] hover:bg-[#F5F2EC] cursor-pointer"
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-5 py-2 rounded-xl text-sm font-semibold bg-[#3D7A5E] text-white hover:bg-[#2E5F48] transition cursor-pointer disabled:opacity-50"
-              >
-                {saving ? 'Enregistrement...' : task ? 'Enregistrer' : 'Créer la tâche'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl text-sm font-medium text-[#5D6660] hover:bg-[#EAE4DC] cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  form="task-modal-form"
+                  disabled={saving}
+                  className="px-5 py-2 rounded-xl text-sm font-semibold bg-[#3D7A5E] text-white hover:bg-[#2E5F48] transition cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? 'Enregistrement…' : task ? 'Enregistrer' : 'Créer'}
+                </button>
+              </div>
             </div>
-          </div>
-        </form>
+          )}
+        </div>
       </div>
     </div>
   );

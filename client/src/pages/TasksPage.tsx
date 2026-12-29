@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Clock, Filter, Plus, Search } from 'lucide-react';
+import { CheckCircle2, Clock, Filter, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import type { Room, Task, TaskCategory, User } from '../types';
 import { TaskRow } from '../components/TaskRow';
 
@@ -29,6 +29,12 @@ export function TasksPage({
   const [roomFilter, setRoomFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+
+  const activeExtraFilters =
+    (roomFilter !== 'all' ? 1 : 0) +
+    (categoryFilter !== 'all' ? 1 : 0) +
+    (assigneeFilter !== 'all' ? 1 : 0);
 
   const counts = useMemo(() => {
     return {
@@ -81,31 +87,32 @@ export function TasksPage({
   const totalFilteredMinutes = filtered.reduce((acc, t) => acc + t.estimated_minutes, 0);
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Header — compact single row on mobile */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="hidden lg:block font-serif-display text-3xl font-bold text-[#1F2421]">
             Tâches ménagères
           </h1>
-          <p className="text-sm text-[#5D6660] mt-0.5">
-            {filtered.length} tâche{filtered.length > 1 ? 's' : ''} affichée
-            {filtered.length > 1 ? 's' : ''} · ~{totalFilteredMinutes} min au total
+          <p className="text-xs sm:text-sm text-[#5D6660] lg:mt-0.5">
+            <strong>{filtered.length}</strong> tâche{filtered.length > 1 ? 's' : ''} · ~
+            {totalFilteredMinutes} min
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => onCreateTask(roomFilter !== 'all' ? roomFilter : undefined)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
+          className="shrink-0 inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          Nouvelle tâche
+          <span className="sm:hidden">Nouvelle</span>
+          <span className="hidden sm:inline">Nouvelle tâche</span>
         </button>
       </div>
 
       {/* Status filter pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
         {statusTabs.map((tab) => {
           const active = statusFilter === tab.id;
           return (
@@ -113,7 +120,7 @@ export function TasksPage({
               key={tab.id}
               type="button"
               onClick={() => setStatusFilter(tab.id)}
-              className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 active
                   ? 'bg-[#1F2421] text-white border-[#1F2421]'
                   : 'bg-white text-[#4C554F] border-[#EAE4DC] hover:border-[#3D7A5E]'
@@ -139,23 +146,37 @@ export function TasksPage({
         })}
       </div>
 
-      {/* Search + dropdown filters */}
-      <div className="bg-white rounded-2xl border border-[#EAE4DC] p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#8A938D] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher une tâche..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E5DFD6] text-sm focus:outline-none focus:border-[#3D7A5E]"
-          />
+      {/* Search + collapsible dropdown filters on mobile */}
+      <div className="bg-white rounded-2xl border border-[#EAE4DC] p-3 sm:p-3.5 space-y-2.5 sm:space-y-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-2.5">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-[#8A938D] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Rechercher une tâche..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E5DFD6] text-sm focus:outline-none focus:border-[#3D7A5E]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMobileFilters((v) => !v)}
+            className={`sm:hidden shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+              showMobileFilters || activeExtraFilters > 0
+                ? 'bg-[#EEF5F1] border-[#3D7A5E] text-[#24533E]'
+                : 'bg-[#FAF8F5] border-[#E5DFD6] text-[#4C554F]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Filtres{activeExtraFilters > 0 ? ` (${activeExtraFilters})` : ''}
+          </button>
         </div>
 
         <select
           value={roomFilter}
           onChange={(e) => setRoomFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-[#E5DFD6] text-sm bg-white focus:outline-none focus:border-[#3D7A5E]"
+          className={`${showMobileFilters ? 'block' : 'hidden'} sm:block w-full px-3 py-2 rounded-xl border border-[#E5DFD6] text-sm bg-white focus:outline-none focus:border-[#3D7A5E]`}
         >
           <option value="all">Toutes les pièces</option>
           {rooms.map((r) => (
@@ -168,7 +189,7 @@ export function TasksPage({
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-[#E5DFD6] text-sm bg-white focus:outline-none focus:border-[#3D7A5E]"
+          className={`${showMobileFilters ? 'block' : 'hidden'} sm:block w-full px-3 py-2 rounded-xl border border-[#E5DFD6] text-sm bg-white focus:outline-none focus:border-[#3D7A5E]`}
         >
           <option value="all">Toutes les catégories</option>
           <option value="menage">Ménage</option>
@@ -181,7 +202,7 @@ export function TasksPage({
         <select
           value={assigneeFilter}
           onChange={(e) => setAssigneeFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-[#E5DFD6] text-sm bg-white focus:outline-none focus:border-[#3D7A5E]"
+          className={`${showMobileFilters ? 'block' : 'hidden'} sm:block w-full px-3 py-2 rounded-xl border border-[#E5DFD6] text-sm bg-white focus:outline-none focus:border-[#3D7A5E]`}
         >
           <option value="all">Tout le foyer</option>
           <option value="shared">Tâches partagées (à deux)</option>

@@ -96,6 +96,11 @@ router.post('/items', (req, res) => {
     res.status(404).json({ error: 'Liste introuvable' });
     return;
   }
+  let validStockId: number | null = d.stock_item_id ?? null;
+  if (validStockId) {
+    const stockExists = db.prepare('SELECT id FROM stock_items WHERE id = ?').get(validStockId);
+    if (!stockExists) validStockId = null;
+  }
 
   const info = db
     .prepare(`
@@ -108,7 +113,7 @@ router.post('/items', (req, res) => {
       d.quantity,
       d.category,
       d.note,
-      d.stock_item_id ?? null,
+      validStockId,
       req.user!.id,
       new Date().toISOString()
     );
@@ -179,14 +184,25 @@ router.patch('/items/:id', (req, res) => {
       id
     );
 
-    // If linked to a stock item and just checked off as bought, automatically restock & increment quantity!
-    if (d.checked === true && existing.stock_item_id) {
+    // If linked to a stock item and transitioning from unchecked -> checked, restock cleanly once!
+    if (d.checked === true && !existing.checked && existing.stock_item_id) {
       const stockRow = db
-        .prepare('SELECT current_quantity, min_quantity FROM stock_items WHERE id = ?')
-        .get(existing.stock_item_id) as { current_quantity: number; min_quantity: number } | undefined;
+        .prepare('SELECT current_quantity, min_quantity, unit FROM stock_items WHERE id = ?')
+        .get(existing.stock_item_id) as
+        | { current_quantity: number; min_quantity: number; unit: string }
+        | undefined;
       const qtyStr = (d.quantity ?? existing.quantity ?? '').trim();
-      const numMatch = qtyStr.match(/^(\d+(?:[.,]\d+)?)/);
-      const boughtQty = numMatch ? Math.max(1, Number(numMatch[1].replace(',', '.'))) : 1;
+      const numMatch = qtyStr.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+      const parsedNum = numMatch ? Number(numMatch[1].replace(',', '.')) : 1;
+      const parsedUnit = (numMatch?.[2] || '').trim().toLowerCase();
+      const stockUnit = (stockRow?.unit || '').trim().toLowerCase();
+      // Avoid adding e.g. "500 ml" as +500 units when stock tracks bottles/packs
+      const isWeightVolMismatch =
+        /^(g|gr|ml|cl)$/i.test(parsedUnit) && stockUnit !== parsedUnit;
+      const boughtQty =
+        !isWeightVolMismatch && Number.isFinite(parsedNum) && parsedNum > 0 && parsedNum <= 50
+          ? parsedNum
+          : 1;
       const curQty = stockRow?.current_quantity ?? 0;
       const minQty = stockRow?.min_quantity ?? 1;
       const nextQty = Math.max(curQty + boughtQty, minQty + 1);

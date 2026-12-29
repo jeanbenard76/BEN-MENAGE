@@ -106,8 +106,16 @@ export function RecipeShoppingModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4">
-      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-xl max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#EAE4DC] shadow-2xl w-full max-w-xl max-h-[92dvh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
+      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#F1ECE5] flex items-center justify-between">
           <div>
@@ -322,12 +330,12 @@ export function RecipeShoppingModal({
             type="button"
             disabled={submitting || selectedItems.length === 0}
             onClick={handleConfirm}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#3D7A5E] hover:bg-[#2E5F48] text-white transition cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-[#3D7A5E] hover:bg-[#2E5F48] text-white transition cursor-pointer disabled:opacity-50"
           >
-            <ShoppingCart className="w-4 h-4" />
+            <ShoppingCart className="w-4 h-4 shrink-0" />
             {submitting
-              ? 'Ajout en cours...'
-              : `Ajouter ${selectedItems.length} article${selectedItems.length > 1 ? 's' : ''} aux courses`}
+              ? 'Ajout…'
+              : `Ajouter (${selectedItems.length})`}
           </button>
         </div>
       </div>

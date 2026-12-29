@@ -297,8 +297,12 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
     ? 'w'
     : '';
 
-  // Detect delimiter (; or , or \t)
-  const sampleLine = lines.find((l) => /\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4}/.test(l)) || lines[1];
+  // Detect delimiter (; or , or \t) from an actual data row containing both a date and a delimiter
+  const sampleLine =
+    lines.find((l) => /[;\t,]/.test(l) && /\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4}/.test(l)) ||
+    lines.find((l) => /[;\t]/.test(l)) ||
+    lines[1] ||
+    lines[0];
   const delimiter = sampleLine.includes(';') ? ';' : sampleLine.includes('\t') ? '\t' : ',';
 
   const points: Array<{ rawDate: string; rawValue: number }> = [];
@@ -306,16 +310,33 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
     const cols = line.split(delimiter).map((c) => c.trim().replace(/^"|"$/g, ''));
     if (cols.length < 2) continue;
     // Find which column holds a date/timestamp
-    let dateIdx = cols.findIndex((c) => /^\d{4}-\d{2}-\d{2}/.test(c) || /^\d{2}\/\d{2}\/\d{4}/.test(c));
+    const dateIdx = cols.findIndex((c) => /^\d{4}-\d{2}-\d{2}/.test(c) || /^\d{2}\/\d{2}\/\d{4}/.test(c));
     if (dateIdx === -1) continue;
-    // Find the first numeric value column after (or other than) dateIdx
+    // Skip Enedis metadata rows like "PRM;Date début;Date fin" (multiple date columns with no measurement)
+    const secondDateIdx = cols.findIndex(
+      (c, idx) => idx > dateIdx && (/^\d{4}-\d{2}-\d{2}/.test(c) || /^\d{2}\/\d{2}\/\d{4}/.test(c))
+    );
+    if (secondDateIdx !== -1) continue;
+
+    // Prefer numeric value columns AFTER dateIdx (avoid picking up a 14-digit PRM in col 0!)
     let val = NaN;
-    for (let i = 0; i < cols.length; i++) {
-      if (i === dateIdx) continue;
-      const n = parseFrenchNumber(cols[i]);
-      if (Number.isFinite(n)) {
+    const tryCol = (rawCol: string) => {
+      const cleaned = rawCol.replace(/\s+/g, '');
+      // Ignore 14-digit Enedis PRM identifiers
+      if (/^\d{13,15}$/.test(cleaned)) return false;
+      const n = parseFrenchNumber(rawCol);
+      if (Number.isFinite(n) && n >= 0 && n < 1e9) {
         val = n;
-        break;
+        return true;
+      }
+      return false;
+    };
+    for (let i = dateIdx + 1; i < cols.length; i++) {
+      if (tryCol(cols[i])) break;
+    }
+    if (!Number.isFinite(val)) {
+      for (let i = 0; i < dateIdx; i++) {
+        if (tryCol(cols[i])) break;
       }
     }
     if (!Number.isFinite(val)) continue;
@@ -1117,9 +1138,64 @@ export function computeEnergyAnalytics(options: {
       if (r.hour >= 1 && r.hour <= 5 && r.power_w > 0) nightPowers.push(r.power_w);
       allPowers.push(r.power_w);
     }
+
+    // Include remaining daily-only dates (e.g. 365-day Enedis history beyond 60-day load curve)
+    // using the exact empirical HC/HP ratios measured from the user's real load curve!
+    const readingKwh = totalKwh;
+    const empHcRatio = readingKwh > 0 ? totalHcKwh / readingKwh : 0.3;
+    const empTempoHcRatio =
+      readingKwh > 0
+        ? (tempoBuckets.BLUE_HC + tempoBuckets.WHITE_HC + tempoBuckets.RED_HC) / readingKwh
+        : 0.32;
+    const empZenFlexHcRatio =
+      readingKwh > 0
+        ? (zenFlexBuckets.ECO_HC + zenFlexBuckets.SOB_HC) / readingKwh
+        : 0.68;
+
+    for (const [date, d] of dailyMap) {
+      if (readingDates.has(date) || d.kwh <= 0) continue;
+      d.hcKwh = d.kwh * empHcRatio;
+      d.hpKwh = d.kwh * (1 - empHcRatio);
+      totalKwh += d.kwh;
+      totalHcKwh += d.hcKwh;
+      totalHpKwh += d.hpKwh;
+
+      const isWknd = isWeekendOrHoliday(date, d.dow);
+      const isBonus = d.dow === bonusDay;
+      if (isWknd) totalWeekendKwh += d.kwh;
+      else totalWeekdayKwh += d.kwh;
+
+      if (isWknd) totalWeekendHcReducedKwh += d.kwh;
+      else {
+        totalWeekendHcReducedKwh += d.hcKwh;
+        totalWeekendHcFullKwh += d.hpKwh;
+      }
+
+      if (isWknd || isBonus) totalWeekendPlusReducedKwh += d.kwh;
+      else totalWeekendPlusFullKwh += d.kwh;
+
+      if (isWknd || isBonus) totalWeekendPlusHcReducedKwh += d.kwh;
+      else {
+        totalWeekendPlusHcReducedKwh += d.hcKwh;
+        totalWeekendPlusHcFullKwh += d.hpKwh;
+      }
+
+      const tColor = getTempoColor(date, d.dow);
+      tempoBuckets[`${tColor}_HC`] += d.kwh * empTempoHcRatio;
+      tempoBuckets[`${tColor}_HP`] += d.kwh * (1 - empTempoHcRatio);
+
+      if (tColor === 'RED') {
+        zenFlexBuckets.SOB_HC += d.kwh * empZenFlexHcRatio;
+        zenFlexBuckets.SOB_HP += d.kwh * (1 - empZenFlexHcRatio);
+      } else {
+        zenFlexBuckets.ECO_HC += d.kwh * empZenFlexHcRatio;
+        zenFlexBuckets.ECO_HP += d.kwh * (1 - empZenFlexHcRatio);
+      }
+    }
   } else {
     // Fallback if only daily rows exist
     for (const [date, d] of dailyMap) {
+      if (d.kwh <= 0) continue;
       totalKwh += d.kwh;
       totalHcKwh += d.hcKwh;
       totalHpKwh += d.hpKwh;
@@ -1158,9 +1234,12 @@ export function computeEnergyAnalytics(options: {
   }
 
   const sortedDates = [...dailyMap.keys()].sort();
-  const totalDays = Math.max(1, sortedDates.length);
-  const dateFrom = sortedDates[0] || null;
-  const dateTo = sortedDates[sortedDates.length - 1] || null;
+  // Exclude Pmax-only placeholder rows (kwh === 0) from energy day counts and averages
+  const energyDates = sortedDates.filter((date) => (dailyMap.get(date)?.kwh ?? 0) > 0);
+  const effectiveDates = energyDates.length > 0 ? energyDates : sortedDates;
+  const totalDays = Math.max(1, effectiveDates.length);
+  const dateFrom = effectiveDates[0] || null;
+  const dateTo = effectiveDates[effectiveDates.length - 1] || null;
   const avgDailyKwh = totalKwh / totalDays;
   const annualScale = 365 / totalDays;
   const annualProjectedKwh = totalKwh * annualScale;
@@ -1448,26 +1527,36 @@ export function computeEnergyAnalytics(options: {
     }
   }
 
-  // Top 10 peaks
-  const topPeaks = [...readings]
-    .sort((a, b) => b.power_w - a.power_w)
-    .slice(0, 10)
-    .map((r) => ({
-      ts: r.ts,
-      date: r.date,
-      hour: r.hour,
-      minute: r.minute,
-      powerW: r.power_w,
-      kwh: Number(r.kwh.toFixed(3)),
-    }));
+  // Top 10 peaks (O(n) selection instead of copying & sorting the entire readings array)
+  const topPeakRows: Array<(typeof readings)[number]> = [];
+  for (const r of readings) {
+    if (topPeakRows.length < 10) {
+      topPeakRows.push(r);
+      topPeakRows.sort((a, b) => b.power_w - a.power_w);
+    } else if (r.power_w > topPeakRows[9].power_w) {
+      topPeakRows[9] = r;
+      topPeakRows.sort((a, b) => b.power_w - a.power_w);
+    }
+  }
+  const topPeaks = topPeakRows.map((r) => ({
+    ts: r.ts,
+    date: r.date,
+    hour: r.hour,
+    minute: r.minute,
+    powerW: r.power_w,
+    kwh: Number(r.kwh.toFixed(3)),
+  }));
 
-  // Optimal HC windows
+  // Optimal HC windows (computed on load-curve kWh so ratios remain accurate)
+  const loadCurveTotalKwh = hasLoadCurve
+    ? readings.reduce((s, r) => s + r.kwh, 0)
+    : totalKwh;
   const optimalHcWindows = candidateWindows
     .map((cw) => ({
       range: cw.range,
       label: cw.label,
       hcKwh: Number(cw.hcKwh.toFixed(1)),
-      hcSharePct: totalKwh > 0 ? Math.round((cw.hcKwh / totalKwh) * 100) : 0,
+      hcSharePct: loadCurveTotalKwh > 0 ? Math.round((cw.hcKwh / loadCurveTotalKwh) * 100) : 0,
     }))
     .sort((a, b) => b.hcSharePct - a.hcSharePct);
 

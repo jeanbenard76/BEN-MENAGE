@@ -116,6 +116,8 @@ export default function App() {
   const [modalDefaultRoom, setModalDefaultRoom] = useState<string | undefined>(undefined);
   const [toast, setToast] = useState<{ msg: string; action?: ToastAction } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const lastFullRefreshRef = useRef<number>(0);
+  const lastTopicRefreshRef = useRef<Record<string, number>>({});
 
   const showToast = useCallback((msg: string, action?: ToastAction) => {
     if (toastTimerRef.current !== null) {
@@ -130,6 +132,7 @@ export default function App() {
 
   // Targeted refresh functions to avoid 8-request fan-out on every micro-click
   const refreshTasks = useCallback(async () => {
+    lastTopicRefreshRef.current.tasks = Date.now();
     const [tasksRes, summaryRes, roomsRes] = await Promise.all([
       api.getTasks(),
       api.getSummary(),
@@ -141,6 +144,7 @@ export default function App() {
   }, []);
 
   const refreshShopping = useCallback(async () => {
+    lastTopicRefreshRef.current.shopping = Date.now();
     const [shoppingRes, summaryRes, stocksRes] = await Promise.all([
       api.getShopping(),
       api.getSummary(),
@@ -153,6 +157,7 @@ export default function App() {
   }, []);
 
   const refreshStocks = useCallback(async () => {
+    lastTopicRefreshRef.current.stocks = Date.now();
     const [stocksRes, shoppingRes, summaryRes] = await Promise.all([
       api.getStocks(),
       api.getShopping(),
@@ -165,6 +170,7 @@ export default function App() {
   }, []);
 
   const refreshRecipes = useCallback(async () => {
+    lastTopicRefreshRef.current.recipes = Date.now();
     const [recipesRes, shoppingRes] = await Promise.all([api.getRecipes(), api.getShopping()]);
     setRecipes(recipesRes.recipes);
     setMenuEntries(recipesRes.menuEntries || []);
@@ -174,12 +180,14 @@ export default function App() {
   }, []);
 
   const refreshHomeBook = useCallback(async () => {
+    lastTopicRefreshRef.current.homebook = Date.now();
     const [homeBookRes, summaryRes] = await Promise.all([api.getHomeBook(), api.getSummary()]);
     setHomeBook(homeBookRes);
     setSummary(summaryRes);
   }, []);
 
   const refreshUsers = useCallback(async () => {
+    lastTopicRefreshRef.current.settings = Date.now();
     const [usersRes, authRes] = await Promise.all([api.getUsers(), api.getAuthStatus()]);
     setUsers(usersRes.users);
     if (authRes.user) setUser(authRes.user);
@@ -187,6 +195,7 @@ export default function App() {
   }, []);
 
   const refreshAll = useCallback(async () => {
+    lastFullRefreshRef.current = Date.now();
     try {
       const [
         usersRes,
@@ -261,21 +270,31 @@ export default function App() {
     if (!user) return;
     refreshAll();
 
-    // Real-time Server-Sent Events stream for instant couple sync
+    // Real-time Server-Sent Events stream for instant couple sync (debounced to avoid local echo fan-out)
     let es: EventSource | null = null;
+    const sseTimers: Record<string, number> = {};
     try {
       es = new EventSource('/api/events');
       es.addEventListener('change', (ev) => {
         try {
           const data = JSON.parse((ev as MessageEvent).data) as { topic?: string };
           const topic = data.topic;
-          if (topic === 'shopping') void refreshShopping().catch(() => undefined);
-          else if (topic === 'tasks') void refreshTasks().catch(() => undefined);
-          else if (topic === 'stocks') void refreshStocks().catch(() => undefined);
-          else if (topic === 'recipes') void refreshRecipes().catch(() => undefined);
-          else if (topic === 'homebook') void refreshHomeBook().catch(() => undefined);
-          else if (topic === 'furnishing') setFurnishingRefreshSignal((n) => n + 1);
-          else if (topic === 'settings') void refreshUsers().catch(() => undefined);
+          if (!topic) return;
+          // Skip redundant immediate echo if this tab just refreshed the same topic (< 900ms ago)
+          const lastLocal = lastTopicRefreshRef.current[topic] || 0;
+          if (Date.now() - lastLocal < 900) return;
+
+          if (sseTimers[topic]) window.clearTimeout(sseTimers[topic]);
+          sseTimers[topic] = window.setTimeout(() => {
+            delete sseTimers[topic];
+            if (topic === 'shopping') void refreshShopping().catch(() => undefined);
+            else if (topic === 'tasks') void refreshTasks().catch(() => undefined);
+            else if (topic === 'stocks') void refreshStocks().catch(() => undefined);
+            else if (topic === 'recipes') void refreshRecipes().catch(() => undefined);
+            else if (topic === 'homebook') void refreshHomeBook().catch(() => undefined);
+            else if (topic === 'furnishing') setFurnishingRefreshSignal((n) => n + 1);
+            else if (topic === 'settings') void refreshUsers().catch(() => undefined);
+          }, 250);
         } catch {
           // ignore malformed SSE event
         }
@@ -285,7 +304,7 @@ export default function App() {
     }
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastFullRefreshRef.current > 15000) {
         void refreshAll();
       }
     };
@@ -300,6 +319,7 @@ export default function App() {
 
     return () => {
       es?.close();
+      Object.values(sseTimers).forEach((t) => window.clearTimeout(t));
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(timer);
     };
@@ -421,6 +441,17 @@ export default function App() {
 
   async function handleLogout() {
     await api.logout();
+    try {
+      navigator.serviceWorker?.controller?.postMessage({ type: 'CLEAR_API_CACHE' });
+      if ('caches' in window) {
+        await Promise.all([
+          caches.delete('benmenage-api-v1'),
+          caches.delete('benmenage-api-v2'),
+        ]);
+      }
+    } catch {
+      // ignore cache cleanup error
+    }
     setUser(null);
     setActiveTab('dashboard');
     window.location.hash = '#dashboard';
@@ -624,12 +655,12 @@ export default function App() {
         />
       )}
 
-      {/* Subtle toast feedback with optional Undo action */}
+      {/* Subtle toast feedback with optional Undo action (safe-area & 360px aware) */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 bg-[#1F2421] text-white text-xs sm:text-sm font-medium px-4 py-3 rounded-xl shadow-lg max-w-sm flex items-center gap-3"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 inset-x-3.5 sm:left-auto sm:right-6 z-50 bg-[#1F2421] text-white text-xs sm:text-sm font-medium px-4 py-3 rounded-2xl shadow-xl sm:max-w-sm flex items-center gap-3"
         >
           <span className="flex-1">{toast.msg}</span>
           {toast.action && (

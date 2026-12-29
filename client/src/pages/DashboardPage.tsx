@@ -1,17 +1,14 @@
 import {
   AlertCircle,
   ArrowRight,
-  BookMarked,
   CalendarClock,
   CheckCircle2,
-  ChefHat,
   Clock,
   History,
   Package,
   Plus,
   ShoppingCart,
   Sparkles,
-  Zap,
 } from 'lucide-react';
 import type { NavTab, Room, Summary, Task, User } from '../types';
 import { FloorPlanInteractive } from '../components/FloorPlanInteractive';
@@ -55,86 +52,51 @@ export function DashboardPage({
   }).format(new Date());
 
   return (
-    <div className="space-y-6">
-      {/* Greeting header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#3D7A5E] capitalize">
+    <div className="space-y-4 sm:space-y-6">
+      {/* Greeting header — compact 1-row on mobile */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-[#3D7A5E] capitalize">
             {todayFormatted}
           </p>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421] mt-0.5">
+          <h1 className="font-serif-display text-xl sm:text-3xl font-bold text-[#1F2421] leading-tight">
             Bonjour {user.name}
           </h1>
-          <p className="text-sm text-[#5D6660] mt-1">
+          <p className="text-xs sm:text-sm text-[#5D6660] mt-0.5 truncate">
             {summary.overdueCount === 0 && summary.dueTodayCount === 0
-              ? 'L’appartement est nickel aujourd’hui ! Profitez-en.'
+              ? 'L’appartement est nickel aujourd’hui !'
               : `${summary.overdueCount + summary.dueTodayCount} tâche${
                   summary.overdueCount + summary.dueTodayCount > 1 ? 's' : ''
-                } à prévoir (~${summary.overdueMinutes} min au total).`}
+                } à prévoir (~${summary.overdueMinutes} min).`}
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => onCreateTask()}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] active:scale-[0.98] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
+          className="shrink-0 inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          Nouvelle tâche
+          <span className="sm:hidden">Tâche</span>
+          <span className="hidden sm:inline">Nouvelle tâche</span>
         </button>
       </div>
 
-      {/* Mobile 1-tap quick shortcuts strip */}
-      <div className="lg:hidden flex items-center gap-2 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 pb-0.5">
-        <button
-          type="button"
-          onClick={() => onNavigate('shopping')}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] active:scale-95 text-xs font-semibold text-[#1F2421] shadow-2xs"
-        >
-          <ShoppingCart className="w-3.5 h-3.5 text-[#3D7A5E]" />
-          Courses {summary.uncheckedShopping > 0 ? `(${summary.uncheckedShopping})` : ''}
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('recipes')}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] active:scale-95 text-xs font-semibold text-[#1F2421] shadow-2xs"
-        >
-          <ChefHat className="w-3.5 h-3.5 text-[#D97742]" />
-          Recettes
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('energy')}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] active:scale-95 text-xs font-semibold text-[#1F2421] shadow-2xs"
-        >
-          <Zap className="w-3.5 h-3.5 text-[#D4942A]" />
-          Énergie
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('homebook')}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] active:scale-95 text-xs font-semibold text-[#1F2421] shadow-2xs"
-        >
-          <BookMarked className="w-3.5 h-3.5 text-[#3B6E9C]" />
-          Carnet
-        </button>
-      </div>
-
-      {/* KPI cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {/* KPI cards — compact on mobile so urgent tasks stay above the fold */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         {/* Cleanliness score */}
-        <div className="bg-white rounded-2xl border border-[#EAE4DC] p-4 shadow-[0_1px_2px_rgba(31,36,33,0.03)]">
+        <div className="bg-white rounded-2xl border border-[#EAE4DC] p-3 sm:p-4 shadow-[0_1px_2px_rgba(31,36,33,0.03)]">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#6B746E]">État de l’appart</span>
-            <Sparkles className="w-4 h-4 text-[#3D7A5E]" />
+            <span className="text-[11px] sm:text-xs font-semibold text-[#6B746E]">État appart</span>
+            <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#3D7A5E]" />
           </div>
-          <div className="mt-2 flex items-baseline gap-1.5">
-            <span className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+          <div className="mt-1.5 sm:mt-2 flex items-baseline gap-1.5">
+            <span className="font-serif-display text-xl sm:text-3xl font-bold text-[#1F2421]">
               {summary.globalScore}%
             </span>
-            <span className="text-xs text-[#6B746E]">à jour</span>
+            <span className="text-[11px] sm:text-xs text-[#6B746E]">à jour</span>
           </div>
-          <div className="mt-2.5 h-1.5 rounded-full bg-[#EFEAE2] overflow-hidden">
+          <div className="mt-2 h-1.5 rounded-full bg-[#EFEAE2] overflow-hidden">
             <div
               className="h-full rounded-full bg-[#3D7A5E] transition-all duration-500"
               style={{ width: `${summary.globalScore}%` }}
@@ -146,33 +108,33 @@ export function DashboardPage({
         <button
           type="button"
           onClick={() => onNavigate('tasks')}
-          className="text-left bg-white rounded-2xl border border-[#EAE4DC] hover:border-[#D97742] p-4 shadow-[0_1px_2px_rgba(31,36,33,0.03)] transition cursor-pointer"
+          className="text-left bg-white rounded-2xl border border-[#EAE4DC] hover:border-[#D97742] p-3 sm:p-4 shadow-[0_1px_2px_rgba(31,36,33,0.03)] transition cursor-pointer"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#6B746E]">En retard / Jour J</span>
+            <span className="text-[11px] sm:text-xs font-semibold text-[#6B746E]">En retard / J0</span>
             <AlertCircle
-              className={`w-4 h-4 ${
+              className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
                 summary.overdueCount > 0 ? 'text-[#C84B4B]' : 'text-[#3D7A5E]'
               }`}
             />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
+          <div className="mt-1.5 sm:mt-2 flex items-baseline gap-1.5">
             <span
-              className={`font-serif-display text-2xl sm:text-3xl font-bold ${
+              className={`font-serif-display text-xl sm:text-3xl font-bold ${
                 summary.overdueCount > 0 ? 'text-[#B93838]' : 'text-[#1F2421]'
               }`}
             >
               {summary.overdueCount + summary.dueTodayCount}
             </span>
-            <span className="text-xs text-[#6B746E]">
+            <span className="text-[11px] sm:text-xs text-[#6B746E] truncate">
               {summary.overdueCount > 0
-                ? `dont ${summary.overdueCount} en retard`
-                : 'tout sous contrôle'}
+                ? `${summary.overdueCount} retard`
+                : 'sous contrôle'}
             </span>
           </div>
-          <div className="mt-2 text-[11px] text-[#7A837D] flex items-center gap-1">
+          <div className="mt-1.5 text-[11px] text-[#7A837D] flex items-center gap-1">
             <Clock className="w-3 h-3" />
-            {summary.overdueMinutes > 0 ? `~${summary.overdueMinutes} min estimées` : 'Rien d’urgent'}
+            {summary.overdueMinutes > 0 ? `~${summary.overdueMinutes} min` : 'Rien d’urgent'}
           </div>
         </button>
 
@@ -180,22 +142,22 @@ export function DashboardPage({
         <button
           type="button"
           onClick={() => onNavigate('shopping')}
-          className="text-left bg-white rounded-2xl border border-[#EAE4DC] hover:border-[#3D7A5E] p-4 shadow-[0_1px_2px_rgba(31,36,33,0.03)] transition cursor-pointer"
+          className="text-left bg-white rounded-2xl border border-[#EAE4DC] hover:border-[#3D7A5E] p-3 sm:p-4 shadow-[0_1px_2px_rgba(31,36,33,0.03)] transition cursor-pointer"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#6B746E]">Courses à faire</span>
-            <ShoppingCart className="w-4 h-4 text-[#3D7A5E]" />
+            <span className="text-[11px] sm:text-xs font-semibold text-[#6B746E]">Courses</span>
+            <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#3D7A5E]" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+          <div className="mt-1.5 sm:mt-2 flex items-baseline gap-1.5">
+            <span className="font-serif-display text-xl sm:text-3xl font-bold text-[#1F2421]">
               {summary.uncheckedShopping}
             </span>
-            <span className="text-xs text-[#6B746E]">
+            <span className="text-[11px] sm:text-xs text-[#6B746E]">
               article{summary.uncheckedShopping > 1 ? 's' : ''}
             </span>
           </div>
-          <div className="mt-2 text-[11px] font-medium text-[#3D7A5E] inline-flex items-center gap-1">
-            Ouvrir la liste <ArrowRight className="w-3 h-3" />
+          <div className="mt-1.5 text-[11px] font-medium text-[#3D7A5E] inline-flex items-center gap-1">
+            Liste <ArrowRight className="w-3 h-3" />
           </div>
         </button>
 
@@ -203,26 +165,26 @@ export function DashboardPage({
         <button
           type="button"
           onClick={() => onNavigate('stocks')}
-          className="text-left bg-white rounded-2xl border border-[#EAE4DC] hover:border-[#D4942A] p-4 shadow-[0_1px_2px_rgba(31,36,33,0.03)] transition cursor-pointer"
+          className="text-left bg-white rounded-2xl border border-[#EAE4DC] hover:border-[#D4942A] p-3 sm:p-4 shadow-[0_1px_2px_rgba(31,36,33,0.03)] transition cursor-pointer"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#6B746E]">Stocks à surveiller</span>
+            <span className="text-[11px] sm:text-xs font-semibold text-[#6B746E]">Stocks bas</span>
             <Package
-              className={`w-4 h-4 ${
+              className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
                 summary.lowStockCount > 0 ? 'text-[#D4942A]' : 'text-[#3D7A5E]'
               }`}
             />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+          <div className="mt-1.5 sm:mt-2 flex items-baseline gap-1.5">
+            <span className="font-serif-display text-xl sm:text-3xl font-bold text-[#1F2421]">
               {summary.lowStockCount}
             </span>
-            <span className="text-xs text-[#6B746E]">
-              produit{summary.lowStockCount > 1 ? 's' : ''} bas
+            <span className="text-[11px] sm:text-xs text-[#6B746E]">
+              produit{summary.lowStockCount > 1 ? 's' : ''}
             </span>
           </div>
-          <div className="mt-2 text-[11px] font-medium text-[#A66A15] inline-flex items-center gap-1">
-            Voir les essentiels <ArrowRight className="w-3 h-3" />
+          <div className="mt-1.5 text-[11px] font-medium text-[#A66A15] inline-flex items-center gap-1">
+            Essentiels <ArrowRight className="w-3 h-3" />
           </div>
         </button>
       </div>
@@ -255,9 +217,9 @@ export function DashboardPage({
         </div>
       )}
 
-      {/* Main grid: Interactive floorplan + Urgent tasks */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <div className="xl:col-span-7">
+      {/* Main grid: Urgent tasks FIRST on mobile, side-by-side with Floorplan on desktop */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-start">
+        <div className="order-2 xl:order-1 xl:col-span-7">
           <FloorPlanInteractive
             rooms={rooms}
             selectedRoomId={null}
@@ -266,7 +228,7 @@ export function DashboardPage({
           />
         </div>
 
-        <div className="xl:col-span-5 bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 shadow-[0_1px_3px_rgba(31,36,33,0.04)]">
+        <div className="order-1 xl:order-2 xl:col-span-5 bg-white rounded-2xl border border-[#EAE4DC] p-3.5 sm:p-5 shadow-[0_1px_3px_rgba(31,36,33,0.04)]">
           <div className="flex items-center justify-between mb-3.5">
             <div>
               <h3 className="text-sm font-semibold text-[#1F2421]">Priorités du moment</h3>

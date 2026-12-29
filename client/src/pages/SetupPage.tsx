@@ -53,7 +53,7 @@ export function SetupPage({ onComplete }: SetupPageProps) {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] flex items-center justify-center p-4 py-10">
+    <div className="min-h-[100dvh] bg-[#FAF8F5] flex items-center justify-center p-4 py-10">
       <div className="w-full max-w-xl">
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#3D7A5E] text-white shadow-md mb-3">

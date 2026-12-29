@@ -24,6 +24,7 @@ export interface CookidooCachedProfile {
 
 let cachedClient: Cookidoo | null = null;
 let cachedKey = '';
+let loginInFlight: Promise<unknown> | null = null;
 
 function resolveLocalization(country: string, language: string): CookidooLocalizationConfig {
   const exact = getLocalizationOptions({ country, language });
@@ -42,6 +43,7 @@ function resolveLocalization(country: string, language: string): CookidooLocaliz
 export function resetCookidooClient(): void {
   cachedClient = null;
   cachedKey = '';
+  loginInFlight = null;
 }
 
 export function getCookidooStatusInfo() {
@@ -115,17 +117,26 @@ export async function getCookidooClient(forceLogin = false): Promise<Cookidoo> {
   }
 
   if (forceLogin || !cachedClient.authData) {
-    try {
-      await cachedClient.login();
-    } catch (err) {
-      resetCookidooClient();
-      if (err instanceof CookidooAuthException) {
-        throw new Error('Identifiants Cookidoo refusés. Vérifie ton email et mot de passe Cookidoo.');
-      }
-      throw new Error(
-        `Connexion Cookidoo impossible : ${err instanceof Error ? err.message : String(err)}`
-      );
+    if (!loginInFlight || forceLogin) {
+      const targetClient = cachedClient;
+      loginInFlight = targetClient
+        .login()
+        .catch((err) => {
+          if (cachedClient === targetClient) resetCookidooClient();
+          if (err instanceof CookidooAuthException) {
+            throw new Error(
+              'Identifiants Cookidoo refusés. Vérifie ton email et mot de passe Cookidoo.'
+            );
+          }
+          throw new Error(
+            `Connexion Cookidoo impossible : ${err instanceof Error ? err.message : String(err)}`
+          );
+        })
+        .finally(() => {
+          loginInFlight = null;
+        });
     }
+    await loginInFlight;
   }
 
   return cachedClient;
@@ -433,6 +444,18 @@ export async function importCookidooRecipeIntoDb(
         idx
       );
     });
+
+    // Keep multi-occurrence menu_entries table in sync when Cookidoo adds to menu
+    if (options?.addToMenu) {
+      const existingMenu = db
+        .prepare('SELECT id FROM menu_entries WHERE recipe_id = ? LIMIT 1')
+        .get(localId);
+      if (!existingMenu) {
+        db.prepare(
+          'INSERT INTO menu_entries (recipe_id, servings, day_label, created_at) VALUES (?, ?, ?, ?)'
+        ).run(localId, Math.min(24, Math.max(1, Math.round(targetMenuServings || 2))), '', nowIso);
+      }
+    }
   });
   tx();
 

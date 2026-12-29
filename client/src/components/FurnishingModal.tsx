@@ -366,7 +366,7 @@ export function FurnishingModal({
               {item ? 'Modifier le repérage' : 'Ajouter un meuble / lien'}
             </h2>
             <p className="text-xs text-[#6B746E]">
-              Colle un lien pour pré-remplir automatiquement, ou fais Ctrl+V pour coller une capture photo.
+              Colle un lien pour pré-remplir automatiquement, ou importe / colle une photo.
             </p>
           </div>
           <div className="flex items-center gap-1">
@@ -511,8 +511,8 @@ export function FurnishingModal({
                   }}
                   placeholder={
                     imageUrl.startsWith('data:image/')
-                      ? 'Photo importée (clique Importer pour remplacer)'
-                      : 'URL d’une photo ou Ctrl+V une capture…'
+                      ? 'Photo importée (clique Photo pour remplacer)'
+                      : 'Lien image ou bouton Photo →'
                   }
                   className="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl border border-[#DDD6CC] text-xs focus:outline-none focus:border-[#3D7A5E]"
                 />

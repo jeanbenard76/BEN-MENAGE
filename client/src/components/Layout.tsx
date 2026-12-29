@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { NavTab, User } from '../types';
 import { getInitials } from '../utils/format';
+import { useModalBehavior } from '../utils/ui';
 
 interface LayoutProps {
   activeTab: NavTab;
@@ -48,6 +49,7 @@ export function Layout({
   children,
 }: LayoutProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  useModalBehavior(() => setMoreOpen(false), moreOpen);
   const [isOffline, setIsOffline] = useState(
     () => typeof navigator !== 'undefined' && navigator.onLine === false
   );
@@ -199,7 +201,7 @@ export function Layout({
   }
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[#FAF8F5] overflow-x-hidden">
+    <div className="min-h-[100dvh] flex flex-col lg:flex-row bg-[#FAF8F5] overflow-x-clip">
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-[#EAE4DC]">
         {/* Brand */}
@@ -291,21 +293,23 @@ export function Layout({
         </div>
       </aside>
 
-      {/* Mobile top bar — clean & airy on 360px+ phones */}
-      <header className="lg:hidden sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#EAE4DC] px-4 py-2.5 flex items-center justify-between gap-3">
+      {/* Mobile top bar — clean, safe-area aware & shows active screen context */}
+      <header className="lg:hidden sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#EAE4DC] px-4 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => handleMobileNav('dashboard')}
           className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
         >
-          <div className="w-8 h-8 rounded-lg bg-[#3D7A5E] text-white flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-[#3D7A5E] text-white flex items-center justify-center shrink-0 shadow-xs">
             <Home className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <div className="font-serif-display font-bold text-base text-[#1F2421] leading-none truncate">
-              Ben’Ménage
+            <div className="font-serif-display font-bold text-base text-[#1F2421] leading-tight truncate">
+              {activeTab === 'dashboard' ? 'Ben’Ménage' : navById.get(activeTab)?.label || 'Ben’Ménage'}
             </div>
-            <div className="text-[11px] text-[#6B746E] mt-0.5 truncate">{householdName}</div>
+            <div className="text-[11px] text-[#6B746E] leading-tight truncate">
+              {activeTab === 'dashboard' ? householdName : `Ben’Ménage · ${householdName}`}
+            </div>
           </div>
         </button>
 
@@ -313,7 +317,7 @@ export function Layout({
           <button
             type="button"
             onClick={() => handleMobileNav('plan')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
               activeTab === 'plan'
                 ? 'bg-[#3D7A5E] text-white border-[#3D7A5E]'
                 : 'bg-[#FAF8F5] text-[#2E3530] border-[#E5DFD6]'
@@ -322,28 +326,18 @@ export function Layout({
             <Map className="w-3.5 h-3.5" />
             Plan
           </button>
-
-          <button
-            type="button"
-            onClick={() => setMoreOpen((v) => !v)}
-            className="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center cursor-pointer shadow-xs"
-            style={{ backgroundColor: user.avatar_color }}
-            title={`Menu — ${user.name}`}
-          >
-            {getInitials(user.name)}
-          </button>
         </div>
       </header>
 
       {/* Main content area */}
-      <main className="flex-1 lg:pl-64 pb-24 lg:pb-10 min-w-0">
+      <main className="flex-1 lg:pl-64 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-10 min-w-0">
         {isOffline && (
           <div className="bg-[#FEF5E7] border-b border-[#F2DCBA] px-4 py-2 text-xs font-semibold text-[#8E5B13] flex items-center justify-center gap-2">
             <WifiOff className="w-3.5 h-3.5 shrink-0" />
             <span>Mode hors-ligne — consultation des données en cache</span>
           </div>
         )}
-        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-7">{children}</div>
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 py-3.5 sm:py-7">{children}</div>
       </main>
 
       {/* Mobile "Plus" slide-up bottom sheet drawer */}
@@ -353,7 +347,7 @@ export function Layout({
           onClick={() => setMoreOpen(false)}
         >
           <div
-            className="animate-sheet-up w-full bg-white rounded-t-3xl border-t border-[#EAE4DC] shadow-2xl px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
+            className="animate-sheet-up w-full max-h-[85dvh] overflow-y-auto bg-white rounded-t-3xl border-t border-[#EAE4DC] shadow-2xl px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Grab handle + header */}

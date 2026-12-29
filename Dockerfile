@@ -19,19 +19,17 @@ RUN npm run build
 FROM node:20-bookworm-slim AS runner
 WORKDIR /app
 
-# Timezone data for Europe/Paris scheduling + build tools fallback for better-sqlite3
+# Timezone data for Europe/Paris scheduling + build & cleanup in a single layer
+COPY server/package*.json ./server/
 RUN apt-get update && apt-get install -y --no-install-recommends tzdata ca-certificates python3 make g++ \
-  && rm -rf /var/lib/apt/lists/*
+  && npm --prefix server ci --omit=dev \
+  && apt-get purge -y --auto-remove python3 make g++ \
+  && rm -rf /var/lib/apt/lists/* /root/.npm
 
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV TZ=Europe/Paris
 ENV DB_PATH=/app/data/benmenage.db
-
-COPY server/package*.json ./server/
-RUN npm --prefix server ci --omit=dev \
-  && apt-get purge -y --auto-remove python3 make g++ \
-  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=server-builder /app/server/dist ./server/dist
 COPY --from=client-builder /app/client/dist ./client/dist

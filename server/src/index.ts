@@ -123,14 +123,24 @@ app.use((_req, res) => {
   res.status(404).json({ error: 'Ressource introuvable' });
 });
 
-// Global JSON error handler (catches malformed JSON, SQLite errors, etc.)
+// Global JSON error handler (catches malformed JSON, oversized payloads, SQLite errors, etc.)
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.parse.failed') {
+  const errObj = err && typeof err === 'object' ? (err as { type?: string; status?: number }) : null;
+  if (errObj?.type === 'entity.parse.failed') {
     res.status(400).json({ error: 'Corps JSON invalide.' });
     return;
   }
+  if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
+    res.status(413).json({ error: 'Fichier ou requête trop volumineuse.' });
+    return;
+  }
   console.error('[Server Error]', err);
-  const message = err instanceof Error ? err.message : 'Erreur interne du serveur';
+  const message =
+    process.env.NODE_ENV === 'production'
+      ? 'Erreur interne du serveur'
+      : err instanceof Error
+        ? err.message
+        : 'Erreur interne du serveur';
   res.status(500).json({ error: message });
 });
 

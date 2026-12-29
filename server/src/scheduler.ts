@@ -690,7 +690,34 @@ function buildReminderHtml(params: {
   return { subject, html, text: textLines.join('\n') };
 }
 
+let dispatchInFlight = false;
+
 export async function runReminderDispatch(options?: {
+  manual?: boolean;
+  ignoreCooldown?: boolean;
+}): Promise<{
+  sent: boolean;
+  emailsSent: number;
+  taskCount: number;
+  message: string;
+}> {
+  if (dispatchInFlight) {
+    return {
+      sent: false,
+      emailsSent: 0,
+      taskCount: 0,
+      message: 'Un envoi de rappels est déjà en cours.',
+    };
+  }
+  dispatchInFlight = true;
+  try {
+    return await runReminderDispatchInner(options);
+  } finally {
+    dispatchInFlight = false;
+  }
+}
+
+async function runReminderDispatchInner(options?: {
   manual?: boolean;
   ignoreCooldown?: boolean;
 }): Promise<{
@@ -756,6 +783,8 @@ export async function runReminderDispatch(options?: {
   const nowIso = new Date().toISOString();
   let emailsSent = 0;
   const remindedTaskIds = new Set<number>();
+  const failedRecipients: string[] = [];
+  let lastError: unknown = null;
 
   try {
     if (mode === 'per_user') {
@@ -775,24 +804,40 @@ export async function runReminderDispatch(options?: {
           appUrl,
         });
 
-        await transporter.sendMail({
-          from,
-          to: user.email,
-          subject: emailContent.subject,
-          html: emailContent.html,
-          text: emailContent.text,
-        });
+        try {
+          await transporter.sendMail({
+            from,
+            to: user.email,
+            subject: emailContent.subject,
+            html: emailContent.html,
+            text: emailContent.text,
+          });
 
-        insertLog.run(
-          nowIso,
-          user.email,
-          emailContent.subject,
-          userTasks.length + deadlineCandidates.length,
-          'sent',
-          null
-        );
-        emailsSent += 1;
-        for (const t of userTasks) remindedTaskIds.add(t.id);
+          insertLog.run(
+            nowIso,
+            user.email,
+            emailContent.subject,
+            userTasks.length + deadlineCandidates.length,
+            'sent',
+            null
+          );
+          emailsSent += 1;
+          for (const t of userTasks) remindedTaskIds.add(t.id);
+        } catch (sendErr) {
+          lastError = sendErr;
+          failedRecipients.push(user.email);
+          insertLog.run(
+            nowIso,
+            user.email,
+            emailContent.subject,
+            userTasks.length + deadlineCandidates.length,
+            'failed',
+            sendErr instanceof Error ? sendErr.message : String(sendErr)
+          );
+        }
+      }
+      if (emailsSent === 0 && lastError) {
+        throw lastError;
       }
     } else {
       const toList = recipients.map((u) => u.email).join(', ');
@@ -827,15 +872,20 @@ export async function runReminderDispatch(options?: {
       for (const t of candidates) remindedTaskIds.add(t.id);
     }
 
-    const updateTx = db.transaction(() => {
-      for (const id of remindedTaskIds) {
-        markReminded.run(nowIso, id);
-      }
-      for (const d of deadlineCandidates) {
-        markDeadlineReminded.run(nowIso, d.id);
-      }
-    });
-    updateTx();
+    if (emailsSent > 0) {
+      const updateTx = db.transaction(() => {
+        for (const id of remindedTaskIds) {
+          markReminded.run(nowIso, id);
+        }
+        for (const d of deadlineCandidates) {
+          markDeadlineReminded.run(nowIso, d.id);
+        }
+      });
+      updateTx();
+    }
+
+    const partialSuffix =
+      failedRecipients.length > 0 ? ` (échec pour : ${failedRecipients.join(', ')})` : '';
 
     return {
       sent: emailsSent > 0,
@@ -845,18 +895,20 @@ export async function runReminderDispatch(options?: {
         remindedTaskIds.size
       } tâche${remindedTaskIds.size > 1 ? 's' : ''} · ${snapshot.shoppingTotal} courses · ${
         lowStocks.length
-      } stocks bas).`,
+      } stocks bas)${partialSuffix}.`,
     };
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    insertLog.run(
-      nowIso,
-      recipients.map((r) => r.email).join(', '),
-      `[Ben'Ménage] Récap du jour`,
-      candidates.length,
-      'failed',
-      errMsg
-    );
+    if (failedRecipients.length === 0) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      insertLog.run(
+        nowIso,
+        recipients.map((r) => r.email).join(', '),
+        `[Ben'Ménage] Récap du jour`,
+        candidates.length,
+        'failed',
+        errMsg
+      );
+    }
     throw err;
   }
 }

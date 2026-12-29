@@ -8,6 +8,7 @@ interface FloorPlanInteractiveProps {
   selectedRoomId: string | null;
   onSelectRoom: (roomId: string) => void;
   compact?: boolean;
+  hideMobileChips?: boolean;
 }
 
 const SHORT_LABELS: Record<string, string> = {
@@ -56,6 +57,7 @@ export function FloorPlanInteractive({
   selectedRoomId,
   onSelectRoom,
   compact = false,
+  hideMobileChips = false,
 }: FloorPlanInteractiveProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
@@ -124,8 +126,12 @@ export function FloorPlanInteractive({
                 <g
                   key={room.id}
                   onClick={() => onSelectRoom(room.id)}
-                  onMouseEnter={() => setHoveredId(room.id)}
-                  onMouseLeave={() => setHoveredId(null)}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === 'mouse') setHoveredId(room.id);
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === 'mouse') setHoveredId(null);
+                  }}
                   className="cursor-pointer"
                 >
                   <polygon
@@ -174,69 +180,111 @@ export function FloorPlanInteractive({
                 <g
                   key={`label-${room.id}`}
                   onClick={() => onSelectRoom(room.id)}
-                  onMouseEnter={() => setHoveredId(room.id)}
-                  onMouseLeave={() => setHoveredId(null)}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === 'mouse') setHoveredId(room.id);
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === 'mouse') setHoveredId(null);
+                  }}
                   className="cursor-pointer select-none"
                 >
-                  <rect
-                    x={x}
-                    y={y}
-                    width={pillWidth}
-                    height={pillHeight}
-                    rx={11}
-                    fill={isSelected ? '#1F2421' : 'rgba(255,255,255,0.95)'}
-                    stroke={isSelected ? '#1F2421' : st.stroke}
-                    strokeWidth={isSelected ? 1.5 : 1}
-                  />
-                  <text
-                    x={x + 8}
-                    y={room.label_y + 3.8}
-                    fontSize="10.2"
-                    fontWeight="700"
-                    fill={isSelected ? '#FFFFFF' : '#1F2421'}
-                    fontFamily="DM Sans, sans-serif"
-                  >
-                    {label}
-                  </text>
-
-                  {/* Status dot / count inside pill */}
-                  <circle
-                    cx={x + pillWidth - 11}
-                    cy={room.label_y}
-                    r={7}
-                    fill={st.badgeBg}
-                    className={room.stats.status === 'overdue' ? 'pulse-soft' : ''}
-                  />
-                  {hasAlert ? (
+                  {/* Desktop/tablet: full readable room pill */}
+                  <g className="hidden sm:inline">
+                    <rect
+                      x={x}
+                      y={y}
+                      width={pillWidth}
+                      height={pillHeight}
+                      rx={11}
+                      fill={isSelected ? '#1F2421' : 'rgba(255,255,255,0.95)'}
+                      stroke={isSelected ? '#1F2421' : st.stroke}
+                      strokeWidth={isSelected ? 1.5 : 1}
+                    />
                     <text
-                      x={x + pillWidth - 11}
-                      y={room.label_y + 3.4}
-                      textAnchor="middle"
-                      fontSize="9"
+                      x={x + 8}
+                      y={room.label_y + 3.8}
+                      fontSize="10.2"
                       fontWeight="700"
-                      fill="#FFFFFF"
+                      fill={isSelected ? '#FFFFFF' : '#1F2421'}
                       fontFamily="DM Sans, sans-serif"
                     >
-                      {alertCount}
+                      {label}
                     </text>
-                  ) : (
-                    <path
-                      d={`M ${x + pillWidth - 14} ${room.label_y} l 2 2.2 l 4.2 -4.2`}
-                      fill="none"
-                      stroke="#FFFFFF"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+
+                    <circle
+                      cx={x + pillWidth - 11}
+                      cy={room.label_y}
+                      r={7}
+                      fill={st.badgeBg}
+                      className={room.stats.status === 'overdue' ? 'pulse-soft' : ''}
                     />
-                  )}
+                    {hasAlert ? (
+                      <text
+                        x={x + pillWidth - 11}
+                        y={room.label_y + 3.4}
+                        textAnchor="middle"
+                        fontSize="9"
+                        fontWeight="700"
+                        fill="#FFFFFF"
+                        fontFamily="DM Sans, sans-serif"
+                      >
+                        {alertCount}
+                      </text>
+                    ) : (
+                      <path
+                        d={`M ${x + pillWidth - 14} ${room.label_y} l 2 2.2 l 4.2 -4.2`}
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                  </g>
+
+                  {/* Mobile (<sm): crisp large status badge instead of tiny unreadable 5px text */}
+                  <g className="sm:hidden">
+                    <circle
+                      cx={room.label_x}
+                      cy={room.label_y}
+                      r={isSelected ? 15 : 12.5}
+                      fill={isSelected ? '#1F2421' : st.badgeBg}
+                      stroke="#FFFFFF"
+                      strokeWidth={2.5}
+                      className={room.stats.status === 'overdue' ? 'pulse-soft' : ''}
+                    />
+                    {hasAlert ? (
+                      <text
+                        x={room.label_x}
+                        y={room.label_y + 4.5}
+                        textAnchor="middle"
+                        fontSize="13"
+                        fontWeight="800"
+                        fill="#FFFFFF"
+                        fontFamily="DM Sans, sans-serif"
+                      >
+                        {alertCount}
+                      </text>
+                    ) : (
+                      <path
+                        d={`M ${room.label_x - 4.5} ${room.label_y} l 3 3.2 l 6 -6`}
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                  </g>
                 </g>
               );
             })}
           </svg>
         </div>
 
-        {/* Mobile 1-tap room chips (makes small rooms like WC/Couloir effortless on phones) */}
-        <div className="sm:hidden mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        {/* Mobile 1-tap room chips (hidden when parent page already renders its own room strip) */}
+        {!hideMobileChips && (
+          <div className="sm:hidden mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {planRooms.map((room) => {
             const active = selectedRoomId === room.id;
             const alertCnt =
@@ -271,6 +319,7 @@ export function FloorPlanInteractive({
             );
           })}
         </div>
+        )}
       </div>
 
       {/* Footer info strip + Maison & Général button */}

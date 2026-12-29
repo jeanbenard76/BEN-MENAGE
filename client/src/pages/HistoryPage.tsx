@@ -193,14 +193,15 @@ export function HistoryPage({ users, rooms, onDataChanged, onToast }: HistoryPag
           <button
             type="button"
             onClick={() => setSubView('by_task')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
               subView === 'by_task'
                 ? 'bg-[#3D7A5E] text-white'
                 : 'text-[#4C554F] hover:text-[#1F2421]'
             }`}
           >
             <ListChecks className="w-3.5 h-3.5" />
-            Dernier passage par tâche ({filteredByTask.length})
+            <span className="sm:hidden">Par tâche ({filteredByTask.length})</span>
+            <span className="hidden sm:inline">Dernier passage par tâche ({filteredByTask.length})</span>
           </button>
         </div>
 
@@ -315,7 +316,7 @@ export function HistoryPage({ users, rooms, onDataChanged, onToast }: HistoryPag
                                 handleSwapLogAuthor(log, nextUid);
                               }
                             }}
-                            className="px-2 py-1 rounded-lg border border-[#E5DFD6] bg-white text-[11px] text-[#4C554F] cursor-pointer"
+                            className="select-compact px-2 py-1.5 rounded-lg border border-[#E5DFD6] bg-white text-[11px] text-[#4C554F] cursor-pointer"
                             title="Corriger qui a réalisé cette tâche"
                           >
                             {users.map((u) => (
@@ -329,9 +330,9 @@ export function HistoryPage({ users, rooms, onDataChanged, onToast }: HistoryPag
                           type="button"
                           onClick={() => handleDeleteLog(log)}
                           title="Annuler / supprimer cette entrée"
-                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>

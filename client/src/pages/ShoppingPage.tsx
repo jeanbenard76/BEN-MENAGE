@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   ShoppingBag,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Trash2,
@@ -335,41 +336,48 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
   }
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Header — compact single row on mobile */}
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <h1 className="hidden lg:block font-serif-display text-3xl font-bold text-[#1F2421]">
             Listes de courses
           </h1>
-          <p className="text-sm text-[#5D6660] mt-0.5">
-            Triées automatiquement par rayon — synchronisées en temps réel entre vos téléphones.
+          <p className="text-xs sm:text-sm text-[#5D6660] lg:mt-0.5 truncate">
+            {uncheckedItems.length > 0
+              ? `${uncheckedItems.length} article${uncheckedItems.length > 1 ? 's' : ''} à acheter`
+              : 'Tout est dans le panier !'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {wakeLock.supported && (
             <button
               type="button"
               onClick={() => void wakeLock.toggle()}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
                 wakeLock.active
                   ? 'bg-[#FFF5E2] border-[#D4942A] text-[#8E5B0E]'
                   : 'bg-white border-[#EAE4DC] hover:border-[#3D7A5E] text-[#3F4842]'
               }`}
               title="Empêche l’écran du téléphone de se verrouiller pendant les courses"
             >
-              <Sun className="w-3.5 h-3.5" />
-              {wakeLock.active ? 'Écran maintenu allumé' : 'Garder l’écran allumé'}
+              <Sun className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              <span className="hidden sm:inline">
+                {wakeLock.active ? 'Écran maintenu allumé' : 'Garder l’écran allumé'}
+              </span>
+              <span className="sm:hidden">{wakeLock.active ? 'Allumé' : 'Écran'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => void handleCopyText()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] hover:border-[#3D7A5E] text-xs font-semibold text-[#3F4842] transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-white border border-[#EAE4DC] hover:border-[#3D7A5E] text-xs font-semibold text-[#3F4842] transition cursor-pointer"
+            title="Copier la liste en texte"
           >
-            <Copy className="w-3.5 h-3.5" />
-            Copier en texte
+            <Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            <span className="hidden sm:inline">Copier en texte</span>
+            <span className="sm:hidden">Copier</span>
           </button>
         </div>
       </div>
@@ -468,20 +476,21 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
             <button
               type="button"
               onClick={() => setShowMobileOptions((v) => !v)}
-              className={`sm:hidden shrink-0 px-2.5 h-[42px] rounded-xl border text-sm transition ${
+              className={`sm:hidden shrink-0 inline-flex items-center gap-1 px-2.5 h-[44px] rounded-xl border text-xs font-semibold transition cursor-pointer ${
                 showMobileOptions || quantity || manualCategory
-                  ? 'bg-[#EEF5F1] border-[#3D7A5E]'
-                  : 'bg-[#FAF8F5] border-[#DDD6CC]'
+                  ? 'bg-[#EEF5F1] border-[#3D7A5E] text-[#24533E]'
+                  : 'bg-[#FAF8F5] border-[#DDD6CC] text-[#4C554F]'
               }`}
-              title="Quantité et rayon"
+              title="Ajouter quantité ou choisir le rayon"
             >
-              {CATEGORY_EMOJI[category] || '📦'}
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Qté</span>
             </button>
             <button
               type="submit"
               disabled={adding}
               aria-label="Ajouter l’article"
-              className="sm:hidden shrink-0 w-[42px] h-[42px] rounded-xl bg-[#3D7A5E] active:scale-95 text-white flex items-center justify-center shadow-xs disabled:opacity-50"
+              className="sm:hidden shrink-0 w-[44px] h-[44px] rounded-xl bg-[#3D7A5E] active:scale-95 text-white flex items-center justify-center shadow-xs disabled:opacity-50"
             >
               <Plus className="w-5 h-5" />
             </button>
@@ -656,27 +665,29 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
                           ))}
                         </select>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
                           value={editNote}
                           onChange={(e) => setEditNote(e.target.value)}
                           placeholder="Note (marque, bio…)"
-                          className="flex-1 px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
+                          className="flex-1 min-w-[160px] px-3 py-2 rounded-lg border border-[#DDD6CC] bg-white text-xs"
                         />
-                        <button
-                          type="submit"
-                          className="px-3 py-1.5 rounded-lg bg-[#3D7A5E] text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Enregistrer
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingItemId(null)}
-                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#DDD6CC] text-xs text-[#5D6660] cursor-pointer"
-                        >
-                          Annuler
-                        </button>
+                        <div className="flex items-center gap-1.5 ml-auto">
+                          <button
+                            type="submit"
+                            className="px-3.5 py-2 rounded-lg bg-[#3D7A5E] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Enregistrer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingItemId(null)}
+                            className="px-3 py-2 rounded-lg bg-white border border-[#DDD6CC] text-xs text-[#5D6660] cursor-pointer"
+                          >
+                            Annuler
+                          </button>
+                        </div>
                       </div>
                     </form>
                   ) : (
@@ -730,21 +741,21 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => startEditItem(item)}
                           aria-label={`Modifier ${item.name}`}
-                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
                           title="Modifier"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDeleteItem(item)}
                           aria-label={`Supprimer ${item.name}`}
-                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
                           title="Supprimer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -814,27 +825,29 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
                           ))}
                         </select>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
                           value={editNote}
                           onChange={(e) => setEditNote(e.target.value)}
                           placeholder="Note (marque, bio…)"
-                          className="flex-1 px-3 py-1.5 rounded-lg border border-[#DDD6CC] bg-white text-xs"
+                          className="flex-1 min-w-[160px] px-3 py-2 rounded-lg border border-[#DDD6CC] bg-white text-xs"
                         />
-                        <button
-                          type="submit"
-                          className="px-3 py-1.5 rounded-lg bg-[#3D7A5E] text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Enregistrer
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingItemId(null)}
-                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#DDD6CC] text-xs text-[#5D6660] cursor-pointer"
-                        >
-                          Annuler
-                        </button>
+                        <div className="flex items-center gap-1.5 ml-auto">
+                          <button
+                            type="submit"
+                            className="px-3.5 py-2 rounded-lg bg-[#3D7A5E] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Enregistrer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingItemId(null)}
+                            className="px-3 py-2 rounded-lg bg-white border border-[#DDD6CC] text-xs text-[#5D6660] cursor-pointer"
+                          >
+                            Annuler
+                          </button>
+                        </div>
                       </div>
                     </form>
                   ) : (
@@ -874,21 +887,21 @@ export function ShoppingPage({ lists, items, onRefresh, onToast }: ShoppingPageP
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => startEditItem(item)}
                           aria-label={`Modifier ${item.name}`}
-                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#3D7A5E] hover:bg-[#EEF5F1] transition cursor-pointer"
                           title="Modifier"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDeleteItem(item)}
                           aria-label={`Supprimer ${item.name}`}
-                          className="p-1.5 rounded-lg text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] transition cursor-pointer"
                           title="Supprimer"
                         >
                           <Trash2 className="w-4 h-4" />

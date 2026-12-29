@@ -125,6 +125,7 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('priority');
   const [viewMode, setViewMode] = useState<'cards' | 'compare'>('cards');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   // Quick URL paste bar
   const [quickUrl, setQuickUrl] = useState('');
@@ -340,45 +341,48 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
   }, [filteredItems]);
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Header — compact single row on mobile */}
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <h1 className="hidden lg:block font-serif-display text-3xl font-bold text-[#1F2421]">
             Aménagement
           </h1>
-          <p className="text-sm text-[#5D6660] mt-0.5">
-            Centralise tes liens coups de cœur (canapé, mobilier…), leurs photos, prix, dimensions
-            et compare-les en un coup d’œil.
+          <p className="text-xs sm:text-sm text-[#5D6660] lg:mt-0.5 truncate">
+            {items.length > 0
+              ? `${items.length} repérage${items.length > 1 ? 's' : ''}${stats.shortlistCount > 0 ? ` · ⭐ ${stats.shortlistCount} shortlist` : ''}`
+              : 'Tes liens canapé & mobilier'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowConstraints((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition cursor-pointer ${
               hasActiveConstraint || showConstraints
                 ? 'bg-[#EEF5F1] border-[#3D7A5E] text-[#24533E]'
                 : 'bg-white border-[#EAE4DC] text-[#3F4842] hover:border-[#3D7A5E]'
             }`}
           >
             <Ruler className="w-4 h-4" />
-            <span>
+            <span className="hidden sm:inline">
               Espace max{' '}
               {hasActiveConstraint && activeCategoryConstraint?.max_length_cm
                 ? `(L≤${activeCategoryConstraint.max_length_cm} cm)`
                 : ''}
             </span>
+            <span className="sm:hidden">Max</span>
           </button>
 
           <button
             type="button"
             onClick={() => openCreateModal()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            Ajouter un meuble
+            <span className="sm:hidden">Ajouter</span>
+            <span className="hidden sm:inline">Ajouter un meuble</span>
           </button>
         </div>
       </div>
@@ -500,9 +504,9 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
         </form>
       )}
 
-      {/* KPI Strip */}
+      {/* KPI Strip (desktop/tablet; mobile shows compact summary in header to keep cards above fold) */}
       {items.length > 0 && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="bg-white rounded-2xl border border-[#EAE4DC] p-3.5">
             <div className="text-[11px] font-medium text-[#6B746E]">Repérages enregistrés</div>
             <div className="mt-1 flex items-baseline gap-2">
@@ -616,16 +620,83 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
 
       {/* Filters, search, sort & Cards/Comparator switcher */}
       {items.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
-            <div className="relative flex-1 min-w-[180px] max-w-xs">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            {/* View mode toggle always 1-tap visible */}
+            <div className="inline-flex p-0.5 rounded-xl bg-white border border-[#EAE4DC]">
+              <button
+                type="button"
+                onClick={() => setViewMode('cards')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  viewMode === 'cards'
+                    ? 'bg-[#1F2421] text-white'
+                    : 'text-[#5D6660] hover:text-[#1F2421]'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Cartes
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('compare')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  viewMode === 'compare'
+                    ? 'bg-[#3D7A5E] text-white'
+                    : 'text-[#5D6660] hover:text-[#1F2421]'
+                }`}
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                Comparateur
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {/* Mobile filters drawer toggle */}
+              <button
+                type="button"
+                onClick={() => setShowMobileFilters((v) => !v)}
+                className={`sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  showMobileFilters || statusFilter !== 'all' || cornerFilter !== 'all' || search
+                    ? 'bg-[#EEF5F1] border-[#3D7A5E] text-[#24533E]'
+                    : 'bg-white border-[#EAE4DC] text-[#3F4842]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Filtres
+              </button>
+
+              {/* Sort */}
+              <div className="inline-flex items-center gap-1 bg-white border border-[#EAE4DC] rounded-xl px-2.5 py-1.5">
+                <ArrowUpDown className="w-3.5 h-3.5 text-[#7A837D]" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortKey)}
+                  className="select-compact text-xs font-semibold text-[#3F4842] bg-transparent focus:outline-none cursor-pointer"
+                >
+                  <option value="priority">Tri : Priorité</option>
+                  <option value="price_asc">Prix ↑</option>
+                  <option value="price_desc">Prix ↓</option>
+                  <option value="length_asc">Longueur ↑</option>
+                  <option value="depth_asc">Profondeur ↑</option>
+                  <option value="recent">Récents</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className={`${
+              showMobileFilters ? 'flex' : 'hidden'
+            } sm:flex flex-wrap items-center gap-2`}
+          >
+            <div className="relative flex-1 min-w-[180px] sm:max-w-xs">
               <Search className="w-3.5 h-3.5 text-[#8A938D] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filtrer (modèle, boutique, velours…)"
-                className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white border border-[#EAE4DC] text-xs focus:outline-none focus:border-[#3D7A5E]"
+                className="w-full pl-8 pr-3 py-2 sm:py-1.5 rounded-xl bg-white border border-[#EAE4DC] text-xs focus:outline-none focus:border-[#3D7A5E]"
               />
             </div>
 
@@ -635,7 +706,7 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
               onChange={(e) =>
                 setStatusFilter(e.target.value as 'all' | 'favorites' | FurnishingStatus)
               }
-              className="px-2.5 py-1.5 rounded-xl bg-white border border-[#EAE4DC] text-xs font-semibold text-[#3F4842] focus:outline-none focus:border-[#3D7A5E]"
+              className="select-compact px-2.5 py-2 sm:py-1.5 rounded-xl bg-white border border-[#EAE4DC] text-xs font-semibold text-[#3F4842] focus:outline-none focus:border-[#3D7A5E]"
             >
               <option value="all">Tous statuts</option>
               <option value="favorites">♥ Coups de cœur</option>
@@ -659,7 +730,7 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
                   key={opt.id}
                   type="button"
                   onClick={() => setCornerFilter(opt.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                  className={`px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                     cornerFilter === opt.id
                       ? 'bg-[#EEF5F1] text-[#24533E]'
                       : 'text-[#6B746E] hover:text-[#1F2421]'
@@ -668,53 +739,6 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
                   {opt.label}
                 </button>
               ))}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Sort */}
-            <div className="inline-flex items-center gap-1 bg-white border border-[#EAE4DC] rounded-xl px-2.5 py-1.5">
-              <ArrowUpDown className="w-3.5 h-3.5 text-[#7A837D]" />
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortKey)}
-                className="text-xs font-semibold text-[#3F4842] bg-transparent focus:outline-none cursor-pointer"
-              >
-                <option value="priority">Tri : Priorité</option>
-                <option value="price_asc">Prix croissant</option>
-                <option value="price_desc">Prix décroissant</option>
-                <option value="length_asc">Longueur croissante</option>
-                <option value="depth_asc">Profondeur croissante</option>
-                <option value="recent">Plus récents</option>
-              </select>
-            </div>
-
-            {/* View mode toggle */}
-            <div className="inline-flex p-0.5 rounded-xl bg-white border border-[#EAE4DC]">
-              <button
-                type="button"
-                onClick={() => setViewMode('cards')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  viewMode === 'cards'
-                    ? 'bg-[#1F2421] text-white'
-                    : 'text-[#5D6660] hover:text-[#1F2421]'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                Cartes
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('compare')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  viewMode === 'compare'
-                    ? 'bg-[#3D7A5E] text-white'
-                    : 'text-[#5D6660] hover:text-[#1F2421]'
-                }`}
-              >
-                <Table2 className="w-3.5 h-3.5" />
-                Comparateur
-              </button>
             </div>
           </div>
         </div>
@@ -782,7 +806,9 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
             <table className="w-full text-left border-collapse min-w-[780px]">
               <thead>
                 <tr className="bg-[#FAF8F5] border-b border-[#EAE4DC] text-[11px] font-bold uppercase tracking-wider text-[#6B746E]">
-                  <th className="py-3 px-4">Modèle</th>
+                  <th className="py-3 px-4 sticky left-0 bg-[#FAF8F5] z-10 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
+                    Modèle
+                  </th>
                   <th className="py-3 px-3 text-right">Prix</th>
                   <th className="py-3 px-3 text-center">Longueur</th>
                   <th className="py-3 px-3 text-center">Profondeur</th>
@@ -805,7 +831,7 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
                         it.status === 'rejected' ? 'opacity-55' : ''
                       }`}
                     >
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 sticky left-0 bg-white z-10 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
                         <div className="flex items-center gap-3">
                           {it.image_url ? (
                             <button
@@ -911,7 +937,7 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
                           onChange={(e) =>
                             void handleQuickStatus(it, e.target.value as FurnishingStatus)
                           }
-                          className={`px-2 py-1 rounded-full text-[11px] font-semibold border cursor-pointer focus:outline-none ${stMeta.pillClass}`}
+                          className={`select-compact px-2 py-1 rounded-full text-[11px] font-semibold border cursor-pointer focus:outline-none ${stMeta.pillClass}`}
                         >
                           {(Object.keys(FURNISHING_STATUS_META) as FurnishingStatus[]).map((st) => (
                             <option key={st} value={st}>
@@ -1013,7 +1039,7 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
                           void handleQuickStatus(it, e.target.value as FurnishingStatus)
                         }
                         aria-label={`Statut de ${it.title}`}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-xs backdrop-blur-xs cursor-pointer focus:outline-none ${stMeta.pillClass}`}
+                        className={`select-compact px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-xs backdrop-blur-xs cursor-pointer focus:outline-none ${stMeta.pillClass}`}
                       >
                         {(Object.keys(FURNISHING_STATUS_META) as FurnishingStatus[]).map((st) => (
                           <option key={st} value={st}>
@@ -1273,15 +1299,26 @@ export function FurnishingPage({ rooms, refreshSignal, onToast }: FurnishingPage
       {zoomImage && (
         <div
           onClick={() => setZoomImage(null)}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 cursor-zoom-out"
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="relative max-w-4xl max-h-[88dvh] flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setZoomImage(null)}
+            aria-label="Fermer la photo"
+            className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-4xl max-h-[88dvh] flex flex-col items-center gap-2"
+          >
             <img
               src={zoomImage.src}
               alt={zoomImage.title}
-              className="max-w-full max-h-[82dvh] rounded-2xl shadow-2xl object-contain bg-white"
+              className="max-w-full max-h-[80dvh] rounded-2xl shadow-2xl object-contain bg-white"
             />
-            <span className="text-white/90 text-xs font-medium">{zoomImage.title}</span>
+            <span className="text-white/90 text-xs font-medium text-center">{zoomImage.title}</span>
           </div>
         </div>
       )}

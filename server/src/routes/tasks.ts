@@ -49,7 +49,7 @@ function getMemberLoads(sinceIso: string | null): MemberLoad[] {
     ? `
       SELECT u.id, u.name, u.avatar_color,
              COUNT(l.id) AS count,
-             COALESCE(SUM(COALESCE(t.estimated_minutes, 10)), 0) AS minutes
+             COALESCE(SUM(CASE WHEN l.id IS NOT NULL THEN COALESCE(t.estimated_minutes, 10) ELSE 0 END), 0) AS minutes
       FROM users u
       LEFT JOIN task_logs l ON l.user_id = u.id AND l.completed_at >= ?
       LEFT JOIN tasks t ON t.id = l.task_id
@@ -59,7 +59,7 @@ function getMemberLoads(sinceIso: string | null): MemberLoad[] {
     : `
       SELECT u.id, u.name, u.avatar_color,
              COUNT(l.id) AS count,
-             COALESCE(SUM(COALESCE(t.estimated_minutes, 10)), 0) AS minutes
+             COALESCE(SUM(CASE WHEN l.id IS NOT NULL THEN COALESCE(t.estimated_minutes, 10) ELSE 0 END), 0) AS minutes
       FROM users u
       LEFT JOIN task_logs l ON l.user_id = u.id
       LEFT JOIN tasks t ON t.id = l.task_id
@@ -560,10 +560,10 @@ router.patch('/logs/:logId', (req, res) => {
   res.json({ ok: true });
 });
 
-// Delete a mistaken log entry and restore task's last_done_by from previous log
+// Delete a mistaken log entry and safely restore task state
 router.delete('/logs/:logId', (req, res) => {
   const logId = Number(req.params.logId);
-  const existing = db.prepare('SELECT * FROM task_logs WHERE id = ?').get(logId) as
+  const existing = db.prepare('SELECT id, task_id FROM task_logs WHERE id = ?').get(logId) as
     | { id: number; task_id: number }
     | undefined;
   if (!existing) {
@@ -572,36 +572,44 @@ router.delete('/logs/:logId', (req, res) => {
   }
 
   const tx = db.transaction(() => {
+    const latestBefore = db
+      .prepare('SELECT id FROM task_logs WHERE task_id = ? ORDER BY completed_at DESC, id DESC LIMIT 1')
+      .get(existing.task_id) as { id: number } | undefined;
+    const wasLatest = latestBefore?.id === logId;
+
     db.prepare('DELETE FROM task_logs WHERE id = ?').run(logId);
+    if (!wasLatest) return; // Deleting a historical older log should not clobber current due date/snooze
+
     const taskRow = db
       .prepare('SELECT interval_days FROM tasks WHERE id = ?')
       .get(existing.task_id) as { interval_days: number } | undefined;
     const prev = db
       .prepare(
-        'SELECT user_id, completed_at FROM task_logs WHERE task_id = ? ORDER BY completed_at DESC LIMIT 1'
+        'SELECT user_id, completed_at FROM task_logs WHERE task_id = ? ORDER BY completed_at DESC, id DESC LIMIT 1'
       )
       .get(existing.task_id) as { user_id: number | null; completed_at: string } | undefined;
+
+    const today = getTodayDateStr();
+    const restoreActiveSql = taskRow && taskRow.interval_days === 0 ? ', active = 1' : '';
+
     if (prev) {
-      const prevDate = prev.completed_at.slice(0, 10);
-      const nextDue =
-        taskRow && taskRow.interval_days > 0
-          ? addDays(prevDate, taskRow.interval_days)
-          : undefined;
-      if (nextDue) {
+      const prevLocalDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(
+        new Date(prev.completed_at)
+      );
+      if (taskRow && taskRow.interval_days > 0) {
+        const nextDue = addDays(prevLocalDate, taskRow.interval_days);
         db.prepare(
-          'UPDATE tasks SET last_done_by = ?, last_done_at = ?, next_due_at = ? WHERE id = ?'
+          `UPDATE tasks SET last_done_by = ?, last_done_at = ?, next_due_at = ?${restoreActiveSql} WHERE id = ?`
         ).run(prev.user_id, prev.completed_at, nextDue, existing.task_id);
       } else {
-        db.prepare('UPDATE tasks SET last_done_by = ?, last_done_at = ? WHERE id = ?').run(
-          prev.user_id,
-          prev.completed_at,
-          existing.task_id
-        );
+        db.prepare(
+          `UPDATE tasks SET last_done_by = ?, last_done_at = ?, next_due_at = ?${restoreActiveSql} WHERE id = ?`
+        ).run(prev.user_id, prev.completed_at, today, existing.task_id);
       }
     } else {
-      db.prepare('UPDATE tasks SET last_done_by = NULL, last_done_at = NULL WHERE id = ?').run(
-        existing.task_id
-      );
+      db.prepare(
+        `UPDATE tasks SET last_done_by = NULL, last_done_at = NULL, next_due_at = ?${restoreActiveSql} WHERE id = ?`
+      ).run(today, existing.task_id);
     }
   });
   tx();
@@ -635,6 +643,13 @@ router.post('/', (req, res) => {
   if (!roomExists) {
     res.status(400).json({ error: 'Pièce introuvable' });
     return;
+  }
+  if (d.assigned_to) {
+    const userExists = db.prepare('SELECT id FROM users WHERE id = ?').get(d.assigned_to);
+    if (!userExists) {
+      res.status(400).json({ error: 'Membre assigné introuvable' });
+      return;
+    }
   }
 
   const today = getTodayDateStr();
@@ -689,6 +704,20 @@ router.patch('/:id', (req, res) => {
   }
 
   const d = parsed.data;
+  if (d.room_id) {
+    const roomExists = db.prepare('SELECT id FROM rooms WHERE id = ?').get(d.room_id);
+    if (!roomExists) {
+      res.status(400).json({ error: 'Pièce introuvable' });
+      return;
+    }
+  }
+  if (d.assigned_to) {
+    const userExists = db.prepare('SELECT id FROM users WHERE id = ?').get(d.assigned_to);
+    if (!userExists) {
+      res.status(400).json({ error: 'Membre assigné introuvable' });
+      return;
+    }
+  }
   const nowIso = new Date().toISOString();
 
   db.prepare(`

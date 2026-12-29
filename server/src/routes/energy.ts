@@ -1,4 +1,4 @@
-import express, { Router } from 'express';
+import { Router } from 'express';
 import { z } from 'zod';
 import { db, getSetting, setSetting } from '../db.js';
 import { requireAuth } from '../auth.js';
@@ -151,6 +151,17 @@ router.delete('/tariffs/:id', (req, res) => {
     res.status(400).json({ error: 'ID invalide' });
     return;
   }
+  const row = db
+    .prepare('SELECT id, is_current FROM energy_tariffs WHERE id = ?')
+    .get(id) as { id: number; is_current: number } | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Tarif introuvable' });
+    return;
+  }
+  if (row.is_current) {
+    res.status(400).json({ error: 'Définis un autre tarif comme actuel avant de supprimer celui-ci.' });
+    return;
+  }
   db.prepare('DELETE FROM energy_tariffs WHERE id = ?').run(id);
   res.json({ ok: true });
 });
@@ -227,12 +238,15 @@ router.put('/api-config', (req, res) => {
 });
 
 router.post('/sync-api', async (req, res) => {
-  const provider = (req.body?.provider || getSetting('energy_api_provider', 'conso_api')) as
-    | 'conso_api'
-    | 'myelectricaldata';
-  const prm = (req.body?.prm || getSetting('energy_prm', '')).trim();
-  const token = (req.body?.token || getSetting('energy_api_token', '')).trim();
-  const days = Number(req.body?.days || 30);
+  const rawProvider = req.body?.provider || getSetting('energy_api_provider', 'conso_api');
+  if (rawProvider !== 'conso_api' && rawProvider !== 'myelectricaldata') {
+    res.status(400).json({ error: 'Fournisseur API non supporté.' });
+    return;
+  }
+  const provider = rawProvider;
+  const prm = String(req.body?.prm || getSetting('energy_prm', '')).trim();
+  const token = String(req.body?.token || getSetting('energy_api_token', '')).trim();
+  const days = Math.min(365, Math.max(1, Number(req.body?.days || 30) || 30));
 
   if (!prm || !token) {
     res.status(400).json({ error: 'Renseigne ton numéro PRM (14 chiffres) et ton token API.' });

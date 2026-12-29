@@ -120,9 +120,14 @@ router.post('/import/:recipeId', async (req, res) => {
   }
 
   try {
+    const rawServings = Number(req.body?.servings);
+    const menuServings =
+      Number.isFinite(rawServings) && rawServings >= 1
+        ? Math.min(24, Math.max(1, Math.round(rawServings)))
+        : undefined;
     const { recipe, updated } = await importCookidooRecipeIntoDb(recipeId, req.user!.id, {
       addToMenu: Boolean(req.body?.addToMenu),
-      menuServings: req.body?.servings ? Number(req.body.servings) : undefined,
+      menuServings,
     });
     res.status(updated ? 200 : 201).json({ recipe, updated });
   } catch (err) {

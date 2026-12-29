@@ -457,33 +457,48 @@ export async function importFurnishingFromUrl(rawUrl: string): Promise<ImportedF
 
   let html = '';
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 11000);
-    const res = await fetch(urlObj.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.5',
-      },
-    });
-    clearTimeout(timer);
+    let currentUrl = urlObj;
+    let res: Response | null = null;
+    const maxRedirects = 5;
 
-    if (res.url) {
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      await assertSafeUrl(currentUrl);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 11000);
       try {
-        await assertSafeUrl(new URL(res.url));
-      } catch {
-        throw new Error('Redirection vers une adresse non autorisée.');
+        res = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.5',
+          },
+        });
+      } finally {
+        clearTimeout(timer);
       }
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location || hop === maxRedirects) {
+          throw new Error('Trop de redirections pour cette URL.');
+        }
+        currentUrl = new URL(location, currentUrl);
+        continue;
+      }
+      break;
     }
 
-    if (!res.ok) {
+    urlObj = currentUrl;
+
+    if (!res || !res.ok) {
       return {
         ...emptyPreview,
-        warning: `Ce site a refusé la lecture automatique (HTTP ${res.status}). Le lien et la boutique sont pré-remplis — tu peux compléter les infos et coller une photo ci-dessous.`,
+        url: urlObj.toString(),
+        warning: `Ce site a refusé la lecture automatique (HTTP ${res?.status ?? '?'}). Le lien et la boutique sont pré-remplis — tu peux compléter les infos et coller une photo ci-dessous.`,
       };
     }
 

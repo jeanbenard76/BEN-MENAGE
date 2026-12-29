@@ -15,12 +15,35 @@ interface SseClient {
   id: number;
   userId: number;
   res: Response;
+  heartbeat: ReturnType<typeof setInterval>;
 }
 
 const clients = new Map<number, SseClient>();
+const MAX_SSE_CLIENTS = 60;
 let nextClientId = 1;
 
+function removeSseClient(id: number): void {
+  const client = clients.get(id);
+  if (!client) return;
+  clearInterval(client.heartbeat);
+  clients.delete(id);
+}
+
 export function registerSseClient(req: Request, res: Response): void {
+  // Evict oldest connection if cap reached
+  if (clients.size >= MAX_SSE_CLIENTS) {
+    const oldestId = clients.keys().next().value;
+    if (oldestId !== undefined) {
+      const oldest = clients.get(oldestId);
+      removeSseClient(oldestId);
+      try {
+        oldest?.res.end();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -29,7 +52,6 @@ export function registerSseClient(req: Request, res: Response): void {
 
   const id = nextClientId++;
   const userId = req.user?.id ?? 0;
-  clients.set(id, { id, userId, res });
 
   res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, ts: Date.now() })}\n\n`);
 
@@ -37,14 +59,14 @@ export function registerSseClient(req: Request, res: Response): void {
     try {
       res.write(`: ping ${Date.now()}\n\n`);
     } catch {
-      clearInterval(heartbeat);
-      clients.delete(id);
+      removeSseClient(id);
     }
   }, 25000);
 
+  clients.set(id, { id, userId, res, heartbeat });
+
   req.on('close', () => {
-    clearInterval(heartbeat);
-    clients.delete(id);
+    removeSseClient(id);
   });
 }
 
@@ -59,20 +81,21 @@ export function broadcastChange(topic: SyncTopic, actorId?: number): void {
     try {
       client.res.write(payload);
     } catch {
-      clients.delete(id);
+      removeSseClient(id);
     }
   }
 }
 
 export function closeAllSseClients(): void {
-  for (const [, client] of clients) {
+  for (const [id, client] of clients) {
+    clearInterval(client.heartbeat);
     try {
       client.res.end();
     } catch {
       // ignore
     }
+    clients.delete(id);
   }
-  clients.clear();
 }
 
 /**
