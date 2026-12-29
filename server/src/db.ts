@@ -355,6 +355,20 @@ export function initDatabase(): void {
   seedThermomixRecipesIfEmpty(db);
   seedHomeBookIfEmpty(db);
   seedEnergyTariffsIfEmpty();
+  applyOneTimeEnergyReset();
+}
+
+function applyOneTimeEnergyReset(): void {
+  if (getSetting('energy_reset_v2_done', '') === '1') return;
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM energy_readings').run();
+    db.prepare('DELETE FROM energy_daily').run();
+    db.prepare(
+      "DELETE FROM app_settings WHERE key IN ('energy_last_sync_at','energy_last_sync_status','energy_last_sync_summary','energy_last_auto_sync_date','energy_last_auto_sync_attempt_ms')"
+    ).run();
+    setSetting('energy_reset_v2_done', '1');
+  });
+  tx();
 }
 
 function seedEnergyTariffsIfEmpty(): void {

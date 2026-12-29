@@ -919,6 +919,730 @@ export function seedDemoEnergyData(): ImportSummary {
   };
 }
 
+export type ContractRegime = 'TRV' | 'indexe_trv' | 'prix_fixe' | 'marche_libre';
+
+export interface TariffHistoryEntry {
+  id: string;
+  effectiveFrom: string; // YYYY-MM-DD
+  effectiveTo: string | null;
+  label: string;
+  event: string;
+  sub6Monthly: number;
+  baseKwh: number;
+  hpKwh: number;
+  hcKwh: number;
+  tempoBlueHc: number;
+  tempoBlueHp: number;
+  tempoWhiteHc: number;
+  tempoWhiteHp: number;
+  tempoRedHc: number;
+  tempoRedHp: number;
+  tempoSub6Monthly: number;
+  zenOnlineBase: number;
+  zenOnlineHp: number;
+  zenOnlineHc: number;
+  zenFixeBase: number;
+  zenFixeHp: number;
+  zenFixeHc: number;
+  zenWeWk: number;
+  zenWe: number;
+  zenFlexEcoHc: number;
+  zenFlexEcoHp: number;
+  zenFlexSobHc: number;
+  zenFlexSobHp: number;
+  marcheM10Base: number;
+  hphcBreakevenPct: number;
+}
+
+// Historique factuel des grilles TTC France (repère 6 kVA, sources CRE / EDF)
+export const TARIFF_HISTORY_PERIODS: TariffHistoryEntry[] = [
+  {
+    id: '2024-02',
+    effectiveFrom: '2024-02-01',
+    effectiveTo: '2025-01-31',
+    label: 'Fév. 2024',
+    event: 'Sortie du bouclier tarifaire (hausse accise) — pic TRV Base à 0,2516 €/kWh.',
+    sub6Monthly: 12.66,
+    baseKwh: 0.2516,
+    hpKwh: 0.2700,
+    hcKwh: 0.2068,
+    tempoBlueHc: 0.1296,
+    tempoBlueHp: 0.1609,
+    tempoWhiteHc: 0.1486,
+    tempoWhiteHp: 0.1894,
+    tempoRedHc: 0.1568,
+    tempoRedHp: 0.7562,
+    tempoSub6Monthly: 12.62,
+    zenOnlineBase: 0.2420,
+    zenOnlineHp: 0.2595,
+    zenOnlineHc: 0.1992,
+    zenFixeBase: 0.2490,
+    zenFixeHp: 0.2665,
+    zenFixeHc: 0.2045,
+    zenWeWk: 0.2810,
+    zenWe: 0.2090,
+    zenFlexEcoHc: 0.2010,
+    zenFlexEcoHp: 0.2680,
+    zenFlexSobHc: 0.2680,
+    zenFlexSobHp: 0.7800,
+    marcheM10Base: 0.2264,
+    hphcBreakevenPct: 29.1,
+  },
+  {
+    id: '2025-02',
+    effectiveFrom: '2025-02-01',
+    effectiveTo: '2025-07-31',
+    label: 'Fév. 2025',
+    event: 'Chute du TRV (-19,9 % sur Base à 0,2016 €/kWh) — les offres Prix Fixe 2024 deviennent perdantes.',
+    sub6Monthly: 13.76,
+    baseKwh: 0.2016,
+    hpKwh: 0.2146,
+    hcKwh: 0.1696,
+    tempoBlueHc: 0.1232,
+    tempoBlueHp: 0.1494,
+    tempoWhiteHc: 0.1391,
+    tempoWhiteHp: 0.1730,
+    tempoRedHc: 0.1460,
+    tempoRedHp: 0.6468,
+    tempoSub6Monthly: 13.72,
+    zenOnlineBase: 0.1938,
+    zenOnlineHp: 0.2063,
+    zenOnlineHc: 0.1634,
+    zenFixeBase: 0.2105,
+    zenFixeHp: 0.2240,
+    zenFixeHc: 0.1765,
+    zenWeWk: 0.2295,
+    zenWe: 0.1715,
+    zenFlexEcoHc: 0.1660,
+    zenFlexEcoHp: 0.2146,
+    zenFlexSobHc: 0.2146,
+    zenFlexSobHp: 0.6950,
+    marcheM10Base: 0.1814,
+    hphcBreakevenPct: 28.9,
+  },
+  {
+    id: '2025-08',
+    effectiveFrom: '2025-08-01',
+    effectiveTo: '2026-01-31',
+    label: 'Août 2025',
+    event: 'TVA abonnement portée de 5,5 % à 20 % (+1,73 €/mois en 6 kVA), compensée par une baisse d’accise sur le kWh.',
+    sub6Monthly: 15.49,
+    baseKwh: 0.1952,
+    hpKwh: 0.2081,
+    hcKwh: 0.1635,
+    tempoBlueHc: 0.1232,
+    tempoBlueHp: 0.1494,
+    tempoWhiteHc: 0.1391,
+    tempoWhiteHp: 0.1730,
+    tempoRedHc: 0.1460,
+    tempoRedHp: 0.6468,
+    tempoSub6Monthly: 15.45,
+    zenOnlineBase: 0.1880,
+    zenOnlineHp: 0.2004,
+    zenOnlineHc: 0.1578,
+    zenFixeBase: 0.2040,
+    zenFixeHp: 0.2175,
+    zenFixeHc: 0.1705,
+    zenWeWk: 0.2230,
+    zenWe: 0.1668,
+    zenFlexEcoHc: 0.1610,
+    zenFlexEcoHp: 0.2081,
+    zenFlexSobHc: 0.2081,
+    zenFlexSobHp: 0.6950,
+    marcheM10Base: 0.1757,
+    hphcBreakevenPct: 28.9,
+  },
+  {
+    id: '2026-02',
+    effectiveFrom: '2026-02-01',
+    effectiveTo: '2026-07-31',
+    label: 'Fév. 2026',
+    event: 'Revalorisation ciblée de Tempo (+6 à +15 %) et élargissement de l’écart HP/HC (seuil HP/HC abaissé à 25,5 %).',
+    sub6Monthly: 15.78,
+    baseKwh: 0.2001,
+    hpKwh: 0.2142,
+    hcKwh: 0.1589,
+    tempoBlueHc: 0.1325,
+    tempoBlueHp: 0.1612,
+    tempoWhiteHc: 0.1499,
+    tempoWhiteHp: 0.1871,
+    tempoRedHc: 0.1575,
+    tempoRedHp: 0.7500,
+    tempoSub6Monthly: 15.77,
+    zenOnlineBase: 0.1925,
+    zenOnlineHp: 0.2059,
+    zenOnlineHc: 0.1531,
+    zenFixeBase: 0.2082,
+    zenFixeHp: 0.2231,
+    zenFixeHc: 0.1650,
+    zenWeWk: 0.2285,
+    zenWe: 0.1710,
+    zenFlexEcoHc: 0.1595,
+    zenFlexEcoHp: 0.2142,
+    zenFlexSobHc: 0.2142,
+    zenFlexSobHp: 0.7467,
+    marcheM10Base: 0.1801,
+    hphcBreakevenPct: 25.5,
+  },
+  {
+    id: '2026-08',
+    effectiveFrom: '2026-08-01',
+    effectiveTo: null,
+    label: 'Août 2026',
+    event: 'Grilles actuelles TRV & gamme EDF Zen : abonnement 6 kVA à 15,86 €/mois, Base 0,2001 €, HP/HC 0,2142 / 0,1589 €.',
+    sub6Monthly: 15.86,
+    baseKwh: 0.2001,
+    hpKwh: 0.2142,
+    hcKwh: 0.1589,
+    tempoBlueHc: 0.1356,
+    tempoBlueHp: 0.1654,
+    tempoWhiteHc: 0.1536,
+    tempoWhiteHp: 0.1921,
+    tempoRedHc: 0.1615,
+    tempoRedHp: 0.7295,
+    tempoSub6Monthly: 15.80,
+    zenOnlineBase: 0.1925,
+    zenOnlineHp: 0.2059,
+    zenOnlineHc: 0.1531,
+    zenFixeBase: 0.2082,
+    zenFixeHp: 0.2231,
+    zenFixeHc: 0.1650,
+    zenWeWk: 0.2285,
+    zenWe: 0.1710,
+    zenFlexEcoHc: 0.1595,
+    zenFlexEcoHp: 0.2142,
+    zenFlexSobHc: 0.2142,
+    zenFlexSobHp: 0.7467,
+    marcheM10Base: 0.1801,
+    hphcBreakevenPct: 25.5,
+  },
+];
+
+function getHistoryPeriodForMonth(ym: string): TariffHistoryEntry {
+  const refDate = `${ym}-15`;
+  for (let i = TARIFF_HISTORY_PERIODS.length - 1; i >= 0; i--) {
+    if (refDate >= TARIFF_HISTORY_PERIODS[i].effectiveFrom) {
+      return TARIFF_HISTORY_PERIODS[i];
+    }
+  }
+  return TARIFF_HISTORY_PERIODS[0];
+}
+
+function getContractMeta(t: EnergyTariffRow): {
+  regime: ContractRegime;
+  regimeLabel: string;
+  revisionRule: string;
+  kwhMarketExposure: number; // share of kWh cost exposed to a market/TRV revision (1.0 vs ~0.35 for fixed HT)
+} {
+  const code = t.code || '';
+  if (code === 'edf_base' || code === 'edf_hphc' || code === 'edf_tempo') {
+    return {
+      regime: 'TRV',
+      regimeLabel: 'TRV — Réglementé CRE',
+      revisionRule: 'Révisé 2×/an (fév. et août) sur proposition de la CRE.',
+      kwhMarketExposure: 1.0,
+    };
+  }
+  if (code.startsWith('edf_zen_online') || code === 'marche_base_m10') {
+    return {
+      regime: 'indexe_trv',
+      regimeLabel: 'Marché — Indexé TRV',
+      revisionRule: 'Suit les mouvements du TRV avec décote HT contractuelle (révisable à échéance).',
+      kwhMarketExposure: 1.0,
+    };
+  }
+  if (code.startsWith('edf_zen_fixe')) {
+    return {
+      regime: 'prix_fixe',
+      regimeLabel: 'Marché — Prix fixe HT (2 ans)',
+      revisionRule: 'Part énergie HT figée 2 ans ; taxes, accise, TURPE et TVA restent variables (~35 % du kWh TTC).',
+      kwhMarketExposure: 0.35,
+    };
+  }
+  if (code.startsWith('edf_zen_')) {
+    return {
+      regime: 'marche_libre',
+      regimeLabel: 'Marché — Libre révisable',
+      revisionRule: 'Prix fixé librement par le fournisseur, révisable jusqu’à 2×/an avec préavis d’1 mois.',
+      kwhMarketExposure: 1.0,
+    };
+  }
+  return {
+    regime: 'marche_libre',
+    regimeLabel: 'Contrat personnalisé',
+    revisionRule: 'Conditions de révision définies par votre contrat fournisseur.',
+    kwhMarketExposure: 1.0,
+  };
+}
+
+function resolveTariffForMonth(
+  t: EnergyTariffRow,
+  ym: string,
+  pricingMode: 'current' | 'historical'
+): EnergyTariffRow {
+  if (pricingMode === 'current' || !t.code) return t;
+  const h = getHistoryPeriodForMonth(ym);
+  if (h.id === '2026-08') return t;
+
+  switch (t.code) {
+    case 'edf_base':
+      return { ...t, subscription_monthly: h.sub6Monthly, price_base: h.baseKwh };
+    case 'edf_hphc':
+      return { ...t, subscription_monthly: h.sub6Monthly, price_hp: h.hpKwh, price_hc: h.hcKwh };
+    case 'edf_tempo':
+      return {
+        ...t,
+        subscription_monthly: h.tempoSub6Monthly,
+        price_tempo_blue_hc: h.tempoBlueHc,
+        price_tempo_blue_hp: h.tempoBlueHp,
+        price_tempo_white_hc: h.tempoWhiteHc,
+        price_tempo_white_hp: h.tempoWhiteHp,
+        price_tempo_red_hc: h.tempoRedHc,
+        price_tempo_red_hp: h.tempoRedHp,
+      };
+    case 'edf_zen_online_base':
+      return { ...t, subscription_monthly: h.sub6Monthly, price_base: h.zenOnlineBase };
+    case 'edf_zen_online_hphc':
+      return { ...t, subscription_monthly: h.sub6Monthly, price_hp: h.zenOnlineHp, price_hc: h.zenOnlineHc };
+    case 'edf_zen_fixe_base':
+      return { ...t, subscription_monthly: h.sub6Monthly, price_base: h.zenFixeBase };
+    case 'edf_zen_fixe_hphc':
+      return { ...t, subscription_monthly: h.sub6Monthly, price_hp: h.zenFixeHp, price_hc: h.zenFixeHc };
+    case 'edf_zen_weekend':
+      return { ...t, subscription_monthly: h.sub6Monthly, price_hp: h.zenWeWk, price_weekend: h.zenWe };
+    case 'edf_zen_weekend_hc':
+      return {
+        ...t,
+        subscription_monthly: h.sub6Monthly,
+        price_hp: Number((h.zenWeWk * 1.032).toFixed(4)),
+        price_hc: Number((h.zenWe * 1.03).toFixed(4)),
+        price_weekend: Number((h.zenWe * 1.03).toFixed(4)),
+      };
+    case 'edf_zen_weekend_plus':
+      return {
+        ...t,
+        subscription_monthly: h.sub6Monthly,
+        price_hp: Number((h.zenWeWk * 0.989).toFixed(4)),
+        price_weekend: Number((h.zenWe * 0.989).toFixed(4)),
+      };
+    case 'edf_zen_weekend_plus_hc':
+      return {
+        ...t,
+        subscription_monthly: h.sub6Monthly,
+        price_hp: Number((h.zenWeWk * 1.013).toFixed(4)),
+        price_hc: Number((h.zenWe * 1.012).toFixed(4)),
+        price_weekend: Number((h.zenWe * 1.012).toFixed(4)),
+      };
+    case 'edf_zen_flex':
+      return {
+        ...t,
+        subscription_monthly: h.sub6Monthly,
+        price_hc: h.zenFlexEcoHc,
+        price_hp: h.zenFlexEcoHp,
+        price_tempo_red_hc: h.zenFlexSobHc,
+        price_tempo_red_hp: h.zenFlexSobHp,
+      };
+    case 'marche_base_m10':
+      return { ...t, subscription_monthly: h.sub6Monthly, price_base: h.marcheM10Base };
+    default:
+      return t;
+  }
+}
+
+interface EnergyBuckets {
+  days: number;
+  calendarDaysInMonth: number;
+  totalKwh: number;
+  hcKwh: number;
+  hpKwh: number;
+  weekendKwh: number;
+  weekdayKwh: number;
+  weekendHcReducedKwh: number;
+  weekendHcFullKwh: number;
+  weekendPlusReducedKwh: number;
+  weekendPlusFullKwh: number;
+  weekendPlusHcReducedKwh: number;
+  weekendPlusHcFullKwh: number;
+  tempoBlueHc: number;
+  tempoBlueHp: number;
+  tempoWhiteHc: number;
+  tempoWhiteHp: number;
+  tempoRedHc: number;
+  tempoRedHp: number;
+  tempoBlueDays: number;
+  tempoWhiteDays: number;
+  tempoRedDays: number;
+  zenFlexEcoHc: number;
+  zenFlexEcoHp: number;
+  zenFlexSobHc: number;
+  zenFlexSobHp: number;
+}
+
+function emptyBuckets(calendarDaysInMonth = 30.4375): EnergyBuckets {
+  return {
+    days: 0,
+    calendarDaysInMonth,
+    totalKwh: 0,
+    hcKwh: 0,
+    hpKwh: 0,
+    weekendKwh: 0,
+    weekdayKwh: 0,
+    weekendHcReducedKwh: 0,
+    weekendHcFullKwh: 0,
+    weekendPlusReducedKwh: 0,
+    weekendPlusFullKwh: 0,
+    weekendPlusHcReducedKwh: 0,
+    weekendPlusHcFullKwh: 0,
+    tempoBlueHc: 0,
+    tempoBlueHp: 0,
+    tempoWhiteHc: 0,
+    tempoWhiteHp: 0,
+    tempoRedHc: 0,
+    tempoRedHp: 0,
+    tempoBlueDays: 0,
+    tempoWhiteDays: 0,
+    tempoRedDays: 0,
+    zenFlexEcoHc: 0,
+    zenFlexEcoHp: 0,
+    zenFlexSobHc: 0,
+    zenFlexSobHp: 0,
+  };
+}
+
+function daysInCalendarMonth(ym: string): number {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return 30;
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+function evaluateTariffOnBuckets(params: {
+  tariff: EnergyTariffRow;
+  buckets: EnergyBuckets;
+  selectedKva: number;
+  shiftRatio: number;
+  redReductionRatio: number;
+  bonusLabel: string;
+}): {
+  subCost: number;
+  energyCost: number;
+  totalCost: number;
+  subMonthly: number;
+  breakdown: Record<string, { kwh: number; cost: number }>;
+} {
+  const { tariff: t, buckets: b, selectedKva, shiftRatio, redReductionRatio, bonusLabel } = params;
+  const subMonthly = adjustedMonthlySubscription(t.subscription_monthly, t.power_kva, selectedKva);
+  const subCost = subMonthly * (b.days / Math.max(1, b.calendarDaysInMonth));
+
+  const shiftedKwh = b.hpKwh * shiftRatio;
+  const simHcKwh = b.hcKwh + shiftedKwh;
+  const simHpKwh = Math.max(0, b.hpKwh - shiftedKwh);
+
+  const simTempo = {
+    BLUE_HC: b.tempoBlueHc + b.tempoBlueHp * shiftRatio,
+    BLUE_HP: b.tempoBlueHp * (1 - shiftRatio),
+    WHITE_HC: b.tempoWhiteHc + b.tempoWhiteHp * shiftRatio,
+    WHITE_HP: b.tempoWhiteHp * (1 - shiftRatio),
+    RED_HC: b.tempoRedHc + b.tempoRedHp * shiftRatio,
+    RED_HP: b.tempoRedHp * (1 - shiftRatio) * (1 - redReductionRatio),
+  };
+
+  const simZenFlex = {
+    ECO_HC: b.zenFlexEcoHc + b.zenFlexEcoHp * shiftRatio,
+    ECO_HP: b.zenFlexEcoHp * (1 - shiftRatio),
+    SOB_HC: b.zenFlexSobHc + b.zenFlexSobHp * shiftRatio,
+    SOB_HP: b.zenFlexSobHp * (1 - shiftRatio) * (1 - redReductionRatio),
+  };
+
+  let energyCost = 0;
+  const breakdown: Record<string, { kwh: number; cost: number }> = {};
+
+  if (t.type === 'base') {
+    const p = t.price_base ?? 0.2001;
+    energyCost = b.totalKwh * p;
+    breakdown['Base'] = { kwh: Number(b.totalKwh.toFixed(1)), cost: Number(energyCost.toFixed(2)) };
+  } else if (t.type === 'hphc') {
+    const pHp = t.price_hp ?? 0.2142;
+    const pHc = t.price_hc ?? 0.1589;
+    const cHp = simHpKwh * pHp;
+    const cHc = simHcKwh * pHc;
+    energyCost = cHp + cHc;
+    breakdown['Heures Pleines'] = { kwh: Number(simHpKwh.toFixed(1)), cost: Number(cHp.toFixed(2)) };
+    breakdown['Heures Creuses'] = { kwh: Number(simHcKwh.toFixed(1)), cost: Number(cHc.toFixed(2)) };
+  } else if (t.type === 'weekend') {
+    const pWk = t.price_hp ?? 0.2285;
+    const pWe = t.price_weekend ?? 0.1710;
+    const shiftedToWe = b.weekdayKwh * (shiftRatio * 0.5);
+    const wkKwh = Math.max(0, b.weekdayKwh - shiftedToWe);
+    const weKwh = b.weekendKwh + shiftedToWe;
+    const cWk = wkKwh * pWk;
+    const cWe = weKwh * pWe;
+    energyCost = cWk + cWe;
+    breakdown['Semaine'] = { kwh: Number(wkKwh.toFixed(1)), cost: Number(cWk.toFixed(2)) };
+    breakdown['Week-End & Fériés'] = { kwh: Number(weKwh.toFixed(1)), cost: Number(cWe.toFixed(2)) };
+  } else if (t.type === 'weekend_hc') {
+    const pHp = t.price_hp ?? 0.2359;
+    const pRed = t.price_weekend ?? t.price_hc ?? 0.1762;
+    const shifted = b.weekendHcFullKwh * shiftRatio;
+    const fullKwh = Math.max(0, b.weekendHcFullKwh - shifted);
+    const redKwh = b.weekendHcReducedKwh + shifted;
+    const cFull = fullKwh * pHp;
+    const cRed = redKwh * pRed;
+    energyCost = cFull + cRed;
+    breakdown['HP Semaine'] = { kwh: Number(fullKwh.toFixed(1)), cost: Number(cFull.toFixed(2)) };
+    breakdown['HC + WE & Fériés'] = { kwh: Number(redKwh.toFixed(1)), cost: Number(cRed.toFixed(2)) };
+  } else if (t.type === 'weekend_plus') {
+    const pWk = t.price_hp ?? 0.2259;
+    const pRed = t.price_weekend ?? 0.1691;
+    const shifted = b.weekendPlusFullKwh * (shiftRatio * 0.5);
+    const fullKwh = Math.max(0, b.weekendPlusFullKwh - shifted);
+    const redKwh = b.weekendPlusReducedKwh + shifted;
+    const cFull = fullKwh * pWk;
+    const cRed = redKwh * pRed;
+    energyCost = cFull + cRed;
+    breakdown['Autres jours'] = { kwh: Number(fullKwh.toFixed(1)), cost: Number(cFull.toFixed(2)) };
+    breakdown[`WE + ${bonusLabel} + Fériés`] = { kwh: Number(redKwh.toFixed(1)), cost: Number(cRed.toFixed(2)) };
+  } else if (t.type === 'weekend_plus_hc') {
+    const pHp = t.price_hp ?? 0.2314;
+    const pRed = t.price_weekend ?? t.price_hc ?? 0.1731;
+    const shifted = b.weekendPlusHcFullKwh * shiftRatio;
+    const fullKwh = Math.max(0, b.weekendPlusHcFullKwh - shifted);
+    const redKwh = b.weekendPlusHcReducedKwh + shifted;
+    const cFull = fullKwh * pHp;
+    const cRed = redKwh * pRed;
+    energyCost = cFull + cRed;
+    breakdown['HP Autres jours'] = { kwh: Number(fullKwh.toFixed(1)), cost: Number(cFull.toFixed(2)) };
+    breakdown[`HC + WE + ${bonusLabel}`] = { kwh: Number(redKwh.toFixed(1)), cost: Number(cRed.toFixed(2)) };
+  } else if (t.type === 'zen_flex') {
+    const pEcoHc = t.price_hc ?? 0.1595;
+    const pEcoHp = t.price_hp ?? 0.2142;
+    const pSobHc = t.price_tempo_red_hc ?? 0.2142;
+    const pSobHp = t.price_tempo_red_hp ?? 0.7467;
+    const cEcoHc = simZenFlex.ECO_HC * pEcoHc;
+    const cEcoHp = simZenFlex.ECO_HP * pEcoHp;
+    const cSobHc = simZenFlex.SOB_HC * pSobHc;
+    const cSobHp = simZenFlex.SOB_HP * pSobHp;
+    energyCost = cEcoHc + cEcoHp + cSobHc + cSobHp;
+    breakdown['Éco HC (17h/j)'] = { kwh: Number(simZenFlex.ECO_HC.toFixed(1)), cost: Number(cEcoHc.toFixed(2)) };
+    breakdown['Éco HP (7h/j)'] = { kwh: Number(simZenFlex.ECO_HP.toFixed(1)), cost: Number(cEcoHp.toFixed(2)) };
+    breakdown['Sobriété (20 j)'] = {
+      kwh: Number((simZenFlex.SOB_HC + simZenFlex.SOB_HP).toFixed(1)),
+      cost: Number((cSobHc + cSobHp).toFixed(2)),
+    };
+  } else if (t.type === 'tempo') {
+    const cBHC = simTempo.BLUE_HC * (t.price_tempo_blue_hc ?? 0.1356);
+    const cBHP = simTempo.BLUE_HP * (t.price_tempo_blue_hp ?? 0.1654);
+    const cWHC = simTempo.WHITE_HC * (t.price_tempo_white_hc ?? 0.1536);
+    const cWHP = simTempo.WHITE_HP * (t.price_tempo_white_hp ?? 0.1921);
+    const cRHC = simTempo.RED_HC * (t.price_tempo_red_hc ?? 0.1615);
+    const cRHP = simTempo.RED_HP * (t.price_tempo_red_hp ?? 0.7295);
+    energyCost = cBHC + cBHP + cWHC + cWHP + cRHC + cRHP;
+    breakdown['Bleu (HC+HP)'] = {
+      kwh: Number((simTempo.BLUE_HC + simTempo.BLUE_HP).toFixed(1)),
+      cost: Number((cBHC + cBHP).toFixed(2)),
+    };
+    breakdown['Blanc (HC+HP)'] = {
+      kwh: Number((simTempo.WHITE_HC + simTempo.WHITE_HP).toFixed(1)),
+      cost: Number((cWHC + cWHP).toFixed(2)),
+    };
+    breakdown['Rouge (HC+HP)'] = {
+      kwh: Number((simTempo.RED_HC + simTempo.RED_HP).toFixed(1)),
+      cost: Number((cRHC + cRHP).toFixed(2)),
+    };
+  }
+
+  return {
+    subCost,
+    energyCost,
+    totalCost: subCost + energyCost,
+    subMonthly,
+    breakdown,
+  };
+}
+
+export interface LoadCurvePoint {
+  ts: string;
+  date: string;
+  hour: number;
+  minute: number;
+  powerW: number;
+  powerKw: number;
+  kwh: number;
+  isHc: boolean;
+  isWeekend: boolean;
+  tempoColor: 'BLUE' | 'WHITE' | 'RED';
+  estCostEur: number;
+}
+
+export interface EnergyLoadCurveResponse {
+  availableDates: string[];
+  dateFrom: string | null;
+  dateTo: string | null;
+  spanDays: number;
+  stepMinutes: number;
+  points: LoadCurvePoint[];
+  stats: {
+    totalKwh: number;
+    hcKwh: number;
+    hpKwh: number;
+    hcSharePct: number;
+    avgPowerW: number;
+    p10PowerW: number;
+    p95PowerW: number;
+    maxPowerW: number;
+    maxPowerTs: string | null;
+    estimatedEnergyCostCurrent: number;
+  };
+}
+
+/**
+ * Returns explicit 30-min load curve readings for a selected day or 7 consecutive days.
+ */
+export function getEnergyLoadCurve(options: {
+  date?: string;
+  span?: number;
+  hcRanges?: string;
+}): EnergyLoadCurveResponse {
+  const spanDays = options.span === 7 ? 7 : 1;
+  const hcRanges = parseHcRanges(options.hcRanges || '22:00-06:00');
+  const tempoRanges = parseHcRanges('22:00-06:00');
+
+  const dateRows = db
+    .prepare('SELECT DISTINCT date FROM energy_readings ORDER BY date ASC')
+    .all() as Array<{ date: string }>;
+  const availableDates = dateRows.map((r) => r.date);
+
+  if (availableDates.length === 0) {
+    return {
+      availableDates: [],
+      dateFrom: null,
+      dateTo: null,
+      spanDays,
+      stepMinutes: 30,
+      points: [],
+      stats: {
+        totalKwh: 0,
+        hcKwh: 0,
+        hpKwh: 0,
+        hcSharePct: 0,
+        avgPowerW: 0,
+        p10PowerW: 0,
+        p95PowerW: 0,
+        maxPowerW: 0,
+        maxPowerTs: null,
+        estimatedEnergyCostCurrent: 0,
+      },
+    };
+  }
+
+  const targetDate =
+    options.date && availableDates.includes(options.date)
+      ? options.date
+      : availableDates[availableDates.length - 1];
+  const dateFrom = spanDays === 7 ? addDays(targetDate, -6) : targetDate;
+  const dateTo = targetDate;
+
+  const rows = db
+    .prepare(
+      'SELECT ts, date, hour, minute, dow, kwh, power_w, step_minutes, source FROM energy_readings WHERE date >= ? AND date <= ? ORDER BY ts ASC'
+    )
+    .all(dateFrom, dateTo) as ReadingRow[];
+
+  const tempoRows = db
+    .prepare('SELECT date, color FROM energy_tempo_days WHERE date >= ? AND date <= ?')
+    .all(dateFrom, dateTo) as Array<{ date: string; color: 'BLUE' | 'WHITE' | 'RED' }>;
+  const tempoMap = new Map<string, 'BLUE' | 'WHITE' | 'RED'>();
+  for (const r of tempoRows) tempoMap.set(r.date, r.color);
+
+  const currentTariff =
+    (db.prepare('SELECT * FROM energy_tariffs WHERE is_current = 1 LIMIT 1').get() as EnergyTariffRow | undefined) ||
+    (db.prepare('SELECT * FROM energy_tariffs ORDER BY id ASC LIMIT 1').get() as EnergyTariffRow | undefined);
+
+  const slotUnitPrice = (isHc: boolean, isTempoHc: boolean, isWknd: boolean, tempoColor: 'BLUE' | 'WHITE' | 'RED'): number => {
+    if (!currentTariff) return 0.2001;
+    if (currentTariff.type === 'base') return currentTariff.price_base ?? 0.2001;
+    if (currentTariff.type === 'hphc') return isHc ? (currentTariff.price_hc ?? 0.1589) : (currentTariff.price_hp ?? 0.2142);
+    if (currentTariff.type === 'weekend') return isWknd ? (currentTariff.price_weekend ?? 0.1710) : (currentTariff.price_hp ?? 0.2285);
+    if (currentTariff.type === 'weekend_hc' || currentTariff.type === 'weekend_plus' || currentTariff.type === 'weekend_plus_hc') {
+      return isWknd || isHc ? (currentTariff.price_weekend ?? currentTariff.price_hc ?? 0.1731) : (currentTariff.price_hp ?? 0.2314);
+    }
+    if (currentTariff.type === 'tempo') {
+      if (tempoColor === 'RED') return isTempoHc ? (currentTariff.price_tempo_red_hc ?? 0.1615) : (currentTariff.price_tempo_red_hp ?? 0.7295);
+      if (tempoColor === 'WHITE') return isTempoHc ? (currentTariff.price_tempo_white_hc ?? 0.1536) : (currentTariff.price_tempo_white_hp ?? 0.1921);
+      return isTempoHc ? (currentTariff.price_tempo_blue_hc ?? 0.1356) : (currentTariff.price_tempo_blue_hp ?? 0.1654);
+    }
+    return currentTariff.price_base ?? currentTariff.price_hp ?? 0.2001;
+  };
+
+  let totalKwh = 0;
+  let hcKwh = 0;
+  let hpKwh = 0;
+  let sumPowerW = 0;
+  let maxPowerW = 0;
+  let maxPowerTs: string | null = null;
+  let estCostTotal = 0;
+  const powers: number[] = [];
+
+  const points: LoadCurvePoint[] = rows.map((r) => {
+    const minOfDay = r.hour * 60 + r.minute;
+    const isHc = isMinuteInRanges(minOfDay, hcRanges);
+    const isTempoHc = isMinuteInRanges(minOfDay, tempoRanges);
+    const isWknd = isWeekendOrHoliday(r.date, r.dow);
+    const tempoColor = tempoMap.get(r.date) || fallbackTempoColor(r.date, r.dow);
+    const unitPrice = slotUnitPrice(isHc, isTempoHc, isWknd, tempoColor);
+    const estCostEur = r.kwh * unitPrice;
+
+    totalKwh += r.kwh;
+    if (isHc) hcKwh += r.kwh;
+    else hpKwh += r.kwh;
+    sumPowerW += r.power_w;
+    powers.push(r.power_w);
+    if (r.power_w > maxPowerW) {
+      maxPowerW = r.power_w;
+      maxPowerTs = r.ts;
+    }
+    estCostTotal += estCostEur;
+
+    return {
+      ts: r.ts,
+      date: r.date,
+      hour: r.hour,
+      minute: r.minute,
+      powerW: r.power_w,
+      powerKw: Number((r.power_w / 1000).toFixed(3)),
+      kwh: Number(r.kwh.toFixed(4)),
+      isHc,
+      isWeekend: isWknd,
+      tempoColor,
+      estCostEur: Number(estCostEur.toFixed(4)),
+    };
+  });
+
+  powers.sort((a, b) => a - b);
+  const p10PowerW = powers.length > 0 ? powers[Math.floor(powers.length * 0.1)] : 0;
+  const p95PowerW = powers.length > 0 ? powers[Math.floor(powers.length * 0.95)] : 0;
+
+  return {
+    availableDates,
+    dateFrom,
+    dateTo,
+    spanDays,
+    stepMinutes: rows[0]?.step_minutes || 30,
+    points,
+    stats: {
+      totalKwh: Number(totalKwh.toFixed(2)),
+      hcKwh: Number(hcKwh.toFixed(2)),
+      hpKwh: Number(hpKwh.toFixed(2)),
+      hcSharePct: totalKwh > 0 ? Math.round((hcKwh / totalKwh) * 100) : 0,
+      avgPowerW: points.length > 0 ? Math.round(sumPowerW / points.length) : 0,
+      p10PowerW,
+      p95PowerW,
+      maxPowerW,
+      maxPowerTs,
+      estimatedEnergyCostCurrent: Number(estCostTotal.toFixed(2)),
+    },
+  };
+}
+
 export interface TariffComparisonItem {
   tariffId: number;
   code: string | null;
@@ -931,11 +1655,63 @@ export interface TariffComparisonItem {
   periodSubscriptionCost: number;
   periodEnergyCost: number;
   periodTotalCost: number;
+  savingsVsCurrentPeriod: number;
   annualProjectedCost: number;
   effectivePricePerKwh: number;
   savingsVsCurrentAnnual: number;
   breakdown: Record<string, { kwh: number; cost: number }>;
   notes: string;
+  regime: ContractRegime;
+  regimeLabel: string;
+  revisionRule: string;
+  sensitivityPlus10Eur: number;
+  sensitivityMinus10Eur: number;
+  periodSummary: {
+    profitableMonths: number;
+    losingMonths: number;
+    totalMonths: number;
+    winterDeltaEur: number;
+    summerDeltaEur: number;
+    bestMonth: { month: string; deltaEur: number } | null;
+    worstMonth: { month: string; deltaEur: number } | null;
+  };
+}
+
+export interface MonthlyProfitabilityRow {
+  month: string;
+  days: number;
+  kwh: number;
+  avgDailyKwh: number;
+  hcSharePct: number;
+  weekendSharePct: number;
+  season: 'winter' | 'summer';
+  tempoRedDays: number;
+  tempoWhiteDays: number;
+  tariffPeriodLabel: string;
+  currentCost: number;
+  bestOfferId: number | null;
+  bestOfferName: string | null;
+  bestCost: number;
+  maxSavingsEur: number;
+  byTariff: Array<{
+    tariffId: number;
+    code: string | null;
+    name: string;
+    cost: number;
+    deltaVsCurrent: number;
+    profitable: boolean;
+  }>;
+}
+
+export interface BreakevenIndicator {
+  id: string;
+  label: string;
+  comparison: string;
+  thresholdLabel: string;
+  measuredLabel: string;
+  marginLabel: string;
+  isProfitable: boolean;
+  detail: string;
 }
 
 export interface EnergyRecommendation {
@@ -951,6 +1727,15 @@ export interface EnergyRecommendation {
 export interface EnergyAnalyticsResult {
   hasData: boolean;
   hasLoadCurve: boolean;
+  pricingMode: 'current' | 'historical';
+  dataCoverage: {
+    days: number;
+    monthsCovered: number;
+    hasWinter: boolean;
+    hasSummer: boolean;
+    reliability: 'high' | 'medium' | 'low';
+    note: string;
+  };
   summary: {
     dateFrom: string | null;
     dateTo: string | null;
@@ -984,6 +1769,9 @@ export interface EnergyAnalyticsResult {
   tariffs: TariffComparisonItem[];
   bestTariff: TariffComparisonItem | null;
   currentTariff: TariffComparisonItem | null;
+  monthlyProfitability: MonthlyProfitabilityRow[];
+  breakevens: BreakevenIndicator[];
+  tariffHistory: TariffHistoryEntry[];
   optimalHcWindows: Array<{
     range: string;
     label: string;
@@ -1043,7 +1831,9 @@ export function computeEnergyAnalytics(options: {
   redReductionPct?: number;
   powerKva?: number;
   bonusDay?: number;
+  pricingMode?: 'current' | 'historical';
 }): EnergyAnalyticsResult {
+  const pricingMode: 'current' | 'historical' = options.pricingMode === 'historical' ? 'historical' : 'current';
   const hcRangesStr = options.hcRanges || '22:00-06:00';
   const hcRanges = parseHcRanges(hcRangesStr);
   const shiftRatio = Math.min(Math.max((options.shiftPct || 0) / 100, 0), 0.7);
@@ -1091,6 +1881,15 @@ export function computeEnergyAnalytics(options: {
     return {
       hasData: false,
       hasLoadCurve: false,
+      pricingMode,
+      dataCoverage: {
+        days: 0,
+        monthsCovered: 0,
+        hasWinter: false,
+        hasSummer: false,
+        reliability: 'low',
+        note: 'Aucune donnée de consommation enregistrée.',
+      },
       summary: {
         dateFrom: null,
         dateTo: null,
@@ -1124,6 +1923,9 @@ export function computeEnergyAnalytics(options: {
       tariffs: [],
       bestTariff: null,
       currentTariff: null,
+      monthlyProfitability: [],
+      breakevens: [],
+      tariffHistory: TARIFF_HISTORY_PERIODS,
       optimalHcWindows: [],
       hourlyProfile: [],
       weekdayProfile: [],
@@ -1135,7 +1937,7 @@ export function computeEnergyAnalytics(options: {
     };
   }
 
-  // Aggregations
+  // Daily and monthly bucket aggregation (strictly coherent between month rows and period totals)
   const dailyMap = new Map<
     string,
     { kwh: number; hcKwh: number; hpKwh: number; maxPowerVa: number | null; dow: number }
@@ -1152,62 +1954,54 @@ export function computeEnergyAnalytics(options: {
     });
   }
 
-  // Hourly, weekday, heatmap, night powers, peaks
+  const monthBucketsMap = new Map<string, EnergyBuckets>();
+  const getMonthBuckets = (ym: string): EnergyBuckets => {
+    let b = monthBucketsMap.get(ym);
+    if (!b) {
+      b = emptyBuckets(daysInCalendarMonth(ym));
+      monthBucketsMap.set(ym, b);
+    }
+    return b;
+  };
+
   const hourlySumW = new Float64Array(24);
   const hourlySumKwh = new Float64Array(24);
   const hourlyMaxW = new Float64Array(24);
   const hourlyCount = new Uint32Array(24);
-
   const heatSumW = new Float64Array(7 * 24);
   const heatCount = new Uint32Array(7 * 24);
-
   const nightPowers: number[] = [];
   const allPowers: number[] = [];
 
-  // Pre-compute buckets for exact tariff calculation
-  let totalKwh = 0;
-  let totalHcKwh = 0;
-  let totalHpKwh = 0;
-  let totalWeekendKwh = 0;
-  let totalWeekdayKwh = 0;
-  let totalWeekendHcReducedKwh = 0;
-  let totalWeekendHcFullKwh = 0;
-  let totalWeekendPlusReducedKwh = 0;
-  let totalWeekendPlusFullKwh = 0;
-  let totalWeekendPlusHcReducedKwh = 0;
-  let totalWeekendPlusHcFullKwh = 0;
-
-  // Tempo buckets (always 22:00-06:00 HC, 06:00-22:00 HP)
   const tempoRanges = parseHcRanges('22:00-06:00');
-  const tempoBuckets = {
-    BLUE_HC: 0,
-    BLUE_HP: 0,
-    WHITE_HC: 0,
-    WHITE_HP: 0,
-    RED_HC: 0,
-    RED_HP: 0,
-  };
-
-  // Zen Flex buckets (17h HC: 20:00-08:00 & 13:00-18:00, 7h HP: 08:00-13:00 & 18:00-20:00)
   const zenFlexRanges = parseHcRanges('20:00-08:00,13:00-18:00');
-  const zenFlexBuckets = {
-    ECO_HC: 0,
-    ECO_HP: 0,
-    SOB_HC: 0,
-    SOB_HP: 0,
-  };
 
-  // Classic Enedis HC windows comparison
   const candidateWindows = [
-    { range: '22:00-06:00', label: '22h00 – 06h00 (classique)' },
+    { range: '22:00-06:00', label: '22h00 – 06h00 (standard)' },
     { range: '22:30-06:30', label: '22h30 – 06h30' },
     { range: '23:00-07:00', label: '23h00 – 07h00' },
     { range: '23:30-07:30', label: '23h30 – 07h30' },
-    { range: '00:30-06:30,12:30-14:30', label: 'Méridiennes (00h30-06h30 + 12h30-14h30)' },
+    { range: '00:30-06:30,12:30-14:30', label: 'Méridiennes (00h30–06h30 + 12h30–14h30)' },
   ].map((w) => ({ ...w, parsed: parseHcRanges(w.range), hcKwh: 0 }));
 
+  const countedDatesInMonth = new Set<string>();
+  const recordDayMeta = (date: string, dow: number) => {
+    if (countedDatesInMonth.has(date)) return;
+    countedDatesInMonth.add(date);
+    const mb = getMonthBuckets(date.slice(0, 7));
+    mb.days += 1;
+    const tColor = getTempoColor(date, dow);
+    if (tColor === 'RED') mb.tempoRedDays += 1;
+    else if (tColor === 'WHITE') mb.tempoWhiteDays += 1;
+    else mb.tempoBlueDays += 1;
+  };
+
+  let readingTotalKwh = 0;
+  let readingHcKwh = 0;
+  let readingTempoHcKwh = 0;
+  let readingZenFlexHcKwh = 0;
+
   if (hasLoadCurve) {
-    // Reset daily map kwh/hc/hp for dates present in readings
     const readingDates = new Set<string>();
     for (const r of readings) {
       if (!readingDates.has(r.date)) {
@@ -1221,7 +2015,9 @@ export function computeEnergyAnalytics(options: {
           dow: r.dow,
         });
       }
+      recordDayMeta(r.date, r.dow);
       const dEntry = dailyMap.get(r.date)!;
+      const mb = getMonthBuckets(r.date.slice(0, 7));
       const minOfDay = r.hour * 60 + r.minute;
       const isHc = isMinuteInRanges(minOfDay, hcRanges);
       const isTempoHc = isMinuteInRanges(minOfDay, tempoRanges);
@@ -1230,40 +2026,48 @@ export function computeEnergyAnalytics(options: {
       const isBonus = r.dow === bonusDay;
       const tColor = getTempoColor(r.date, r.dow);
 
-      totalKwh += r.kwh;
+      readingTotalKwh += r.kwh;
+      if (isHc) readingHcKwh += r.kwh;
+      if (isTempoHc) readingTempoHcKwh += r.kwh;
+      if (isZenFlexHc) readingZenFlexHcKwh += r.kwh;
+
       dEntry.kwh += r.kwh;
+      mb.totalKwh += r.kwh;
       if (isHc) {
-        totalHcKwh += r.kwh;
         dEntry.hcKwh += r.kwh;
+        mb.hcKwh += r.kwh;
       } else {
-        totalHpKwh += r.kwh;
         dEntry.hpKwh += r.kwh;
+        mb.hpKwh += r.kwh;
       }
 
-      // Zen Week-End & Zen Week-End Plus buckets
-      if (isWknd) totalWeekendKwh += r.kwh;
-      else totalWeekdayKwh += r.kwh;
+      if (isWknd) mb.weekendKwh += r.kwh;
+      else mb.weekdayKwh += r.kwh;
 
-      if (isWknd || isHc) totalWeekendHcReducedKwh += r.kwh;
-      else totalWeekendHcFullKwh += r.kwh;
+      if (isWknd || isHc) mb.weekendHcReducedKwh += r.kwh;
+      else mb.weekendHcFullKwh += r.kwh;
 
-      if (isWknd || isBonus) totalWeekendPlusReducedKwh += r.kwh;
-      else totalWeekendPlusFullKwh += r.kwh;
+      if (isWknd || isBonus) mb.weekendPlusReducedKwh += r.kwh;
+      else mb.weekendPlusFullKwh += r.kwh;
 
-      if (isWknd || isBonus || isHc) totalWeekendPlusHcReducedKwh += r.kwh;
-      else totalWeekendPlusHcFullKwh += r.kwh;
+      if (isWknd || isBonus || isHc) mb.weekendPlusHcReducedKwh += r.kwh;
+      else mb.weekendPlusHcFullKwh += r.kwh;
 
-      const tKey = `${tColor}_${isTempoHc ? 'HC' : 'HP'}` as keyof typeof tempoBuckets;
-      tempoBuckets[tKey] += r.kwh;
-
-      // Zen Flex: 20 Sobriété winter weekdays ≈ Tempo RED days
-      const isSobrieteDay = tColor === 'RED';
-      if (isSobrieteDay) {
-        if (isZenFlexHc) zenFlexBuckets.SOB_HC += r.kwh;
-        else zenFlexBuckets.SOB_HP += r.kwh;
+      if (tColor === 'RED') {
+        if (isTempoHc) mb.tempoRedHc += r.kwh;
+        else mb.tempoRedHp += r.kwh;
+        if (isZenFlexHc) mb.zenFlexSobHc += r.kwh;
+        else mb.zenFlexSobHp += r.kwh;
+      } else if (tColor === 'WHITE') {
+        if (isTempoHc) mb.tempoWhiteHc += r.kwh;
+        else mb.tempoWhiteHp += r.kwh;
+        if (isZenFlexHc) mb.zenFlexEcoHc += r.kwh;
+        else mb.zenFlexEcoHp += r.kwh;
       } else {
-        if (isZenFlexHc) zenFlexBuckets.ECO_HC += r.kwh;
-        else zenFlexBuckets.ECO_HP += r.kwh;
+        if (isTempoHc) mb.tempoBlueHc += r.kwh;
+        else mb.tempoBlueHp += r.kwh;
+        if (isZenFlexHc) mb.zenFlexEcoHc += r.kwh;
+        else mb.zenFlexEcoHp += r.kwh;
       }
 
       for (const cw of candidateWindows) {
@@ -1283,110 +2087,169 @@ export function computeEnergyAnalytics(options: {
       allPowers.push(r.power_w);
     }
 
-    // Include remaining daily-only dates (e.g. 365-day Enedis history beyond 60-day load curve)
-    // using the exact empirical HC/HP ratios measured from the user's real load curve!
-    const readingKwh = totalKwh;
-    const empHcRatio = readingKwh > 0 ? totalHcKwh / readingKwh : 0.3;
-    const empTempoHcRatio =
-      readingKwh > 0
-        ? (tempoBuckets.BLUE_HC + tempoBuckets.WHITE_HC + tempoBuckets.RED_HC) / readingKwh
-        : 0.32;
-    const empZenFlexHcRatio =
-      readingKwh > 0
-        ? (zenFlexBuckets.ECO_HC + zenFlexBuckets.SOB_HC) / readingKwh
-        : 0.68;
+    // Remaining daily-only dates (beyond load curve window): use exact measured ratios from load curve
+    const empHcRatio = readingTotalKwh > 0 ? readingHcKwh / readingTotalKwh : 0.3;
+    const empTempoHcRatio = readingTotalKwh > 0 ? readingTempoHcKwh / readingTotalKwh : 0.32;
+    const empZenFlexHcRatio = readingTotalKwh > 0 ? readingZenFlexHcKwh / readingTotalKwh : 0.68;
 
     for (const [date, d] of dailyMap) {
       if (readingDates.has(date) || d.kwh <= 0) continue;
+      recordDayMeta(date, d.dow);
+      const mb = getMonthBuckets(date.slice(0, 7));
       d.hcKwh = d.kwh * empHcRatio;
       d.hpKwh = d.kwh * (1 - empHcRatio);
-      totalKwh += d.kwh;
-      totalHcKwh += d.hcKwh;
-      totalHpKwh += d.hpKwh;
+      mb.totalKwh += d.kwh;
+      mb.hcKwh += d.hcKwh;
+      mb.hpKwh += d.hpKwh;
 
       const isWknd = isWeekendOrHoliday(date, d.dow);
       const isBonus = d.dow === bonusDay;
-      if (isWknd) totalWeekendKwh += d.kwh;
-      else totalWeekdayKwh += d.kwh;
+      if (isWknd) mb.weekendKwh += d.kwh;
+      else mb.weekdayKwh += d.kwh;
 
-      if (isWknd) totalWeekendHcReducedKwh += d.kwh;
+      if (isWknd) mb.weekendHcReducedKwh += d.kwh;
       else {
-        totalWeekendHcReducedKwh += d.hcKwh;
-        totalWeekendHcFullKwh += d.hpKwh;
+        mb.weekendHcReducedKwh += d.hcKwh;
+        mb.weekendHcFullKwh += d.hpKwh;
       }
 
-      if (isWknd || isBonus) totalWeekendPlusReducedKwh += d.kwh;
-      else totalWeekendPlusFullKwh += d.kwh;
+      if (isWknd || isBonus) mb.weekendPlusReducedKwh += d.kwh;
+      else mb.weekendPlusFullKwh += d.kwh;
 
-      if (isWknd || isBonus) totalWeekendPlusHcReducedKwh += d.kwh;
+      if (isWknd || isBonus) mb.weekendPlusHcReducedKwh += d.kwh;
       else {
-        totalWeekendPlusHcReducedKwh += d.hcKwh;
-        totalWeekendPlusHcFullKwh += d.hpKwh;
+        mb.weekendPlusHcReducedKwh += d.hcKwh;
+        mb.weekendPlusHcFullKwh += d.hpKwh;
       }
 
       const tColor = getTempoColor(date, d.dow);
-      tempoBuckets[`${tColor}_HC`] += d.kwh * empTempoHcRatio;
-      tempoBuckets[`${tColor}_HP`] += d.kwh * (1 - empTempoHcRatio);
-
       if (tColor === 'RED') {
-        zenFlexBuckets.SOB_HC += d.kwh * empZenFlexHcRatio;
-        zenFlexBuckets.SOB_HP += d.kwh * (1 - empZenFlexHcRatio);
+        mb.tempoRedHc += d.kwh * empTempoHcRatio;
+        mb.tempoRedHp += d.kwh * (1 - empTempoHcRatio);
+        mb.zenFlexSobHc += d.kwh * empZenFlexHcRatio;
+        mb.zenFlexSobHp += d.kwh * (1 - empZenFlexHcRatio);
+      } else if (tColor === 'WHITE') {
+        mb.tempoWhiteHc += d.kwh * empTempoHcRatio;
+        mb.tempoWhiteHp += d.kwh * (1 - empTempoHcRatio);
+        mb.zenFlexEcoHc += d.kwh * empZenFlexHcRatio;
+        mb.zenFlexEcoHp += d.kwh * (1 - empZenFlexHcRatio);
       } else {
-        zenFlexBuckets.ECO_HC += d.kwh * empZenFlexHcRatio;
-        zenFlexBuckets.ECO_HP += d.kwh * (1 - empZenFlexHcRatio);
+        mb.tempoBlueHc += d.kwh * empTempoHcRatio;
+        mb.tempoBlueHp += d.kwh * (1 - empTempoHcRatio);
+        mb.zenFlexEcoHc += d.kwh * empZenFlexHcRatio;
+        mb.zenFlexEcoHp += d.kwh * (1 - empZenFlexHcRatio);
       }
     }
   } else {
-    // Fallback if only daily rows exist
     for (const [date, d] of dailyMap) {
       if (d.kwh <= 0) continue;
-      totalKwh += d.kwh;
-      totalHcKwh += d.hcKwh;
-      totalHpKwh += d.hpKwh;
+      recordDayMeta(date, d.dow);
+      const mb = getMonthBuckets(date.slice(0, 7));
+      mb.totalKwh += d.kwh;
+      mb.hcKwh += d.hcKwh;
+      mb.hpKwh += d.hpKwh;
+
       const isWknd = isWeekendOrHoliday(date, d.dow);
       const isBonus = d.dow === bonusDay;
-      if (isWknd) totalWeekendKwh += d.kwh;
-      else totalWeekdayKwh += d.kwh;
+      if (isWknd) mb.weekendKwh += d.kwh;
+      else mb.weekdayKwh += d.kwh;
 
-      if (isWknd) totalWeekendHcReducedKwh += d.kwh;
+      if (isWknd) mb.weekendHcReducedKwh += d.kwh;
       else {
-        totalWeekendHcReducedKwh += d.hcKwh;
-        totalWeekendHcFullKwh += d.hpKwh;
+        mb.weekendHcReducedKwh += d.hcKwh;
+        mb.weekendHcFullKwh += d.hpKwh;
       }
 
-      if (isWknd || isBonus) totalWeekendPlusReducedKwh += d.kwh;
-      else totalWeekendPlusFullKwh += d.kwh;
+      if (isWknd || isBonus) mb.weekendPlusReducedKwh += d.kwh;
+      else mb.weekendPlusFullKwh += d.kwh;
 
-      if (isWknd || isBonus) totalWeekendPlusHcReducedKwh += d.kwh;
+      if (isWknd || isBonus) mb.weekendPlusHcReducedKwh += d.kwh;
       else {
-        totalWeekendPlusHcReducedKwh += d.hcKwh;
-        totalWeekendPlusHcFullKwh += d.hpKwh;
+        mb.weekendPlusHcReducedKwh += d.hcKwh;
+        mb.weekendPlusHcFullKwh += d.hpKwh;
       }
 
       const tColor = getTempoColor(date, d.dow);
-      tempoBuckets[`${tColor}_HC`] += d.kwh * 0.32;
-      tempoBuckets[`${tColor}_HP`] += d.kwh * 0.68;
-
       if (tColor === 'RED') {
-        zenFlexBuckets.SOB_HC += d.kwh * 0.68;
-        zenFlexBuckets.SOB_HP += d.kwh * 0.32;
+        mb.tempoRedHc += d.kwh * 0.32;
+        mb.tempoRedHp += d.kwh * 0.68;
+        mb.zenFlexSobHc += d.kwh * 0.68;
+        mb.zenFlexSobHp += d.kwh * 0.32;
+      } else if (tColor === 'WHITE') {
+        mb.tempoWhiteHc += d.kwh * 0.32;
+        mb.tempoWhiteHp += d.kwh * 0.68;
+        mb.zenFlexEcoHc += d.kwh * 0.68;
+        mb.zenFlexEcoHp += d.kwh * 0.32;
       } else {
-        zenFlexBuckets.ECO_HC += d.kwh * 0.68;
-        zenFlexBuckets.ECO_HP += d.kwh * 0.32;
+        mb.tempoBlueHc += d.kwh * 0.32;
+        mb.tempoBlueHp += d.kwh * 0.68;
+        mb.zenFlexEcoHc += d.kwh * 0.68;
+        mb.zenFlexEcoHp += d.kwh * 0.32;
       }
     }
   }
 
+  // Sum all month buckets into grand total buckets
+  const sortedMonths = [...monthBucketsMap.keys()].sort();
+  const totalBuckets = emptyBuckets(30.4375);
+  for (const ym of sortedMonths) {
+    const mb = monthBucketsMap.get(ym)!;
+    totalBuckets.days += mb.days;
+    totalBuckets.totalKwh += mb.totalKwh;
+    totalBuckets.hcKwh += mb.hcKwh;
+    totalBuckets.hpKwh += mb.hpKwh;
+    totalBuckets.weekendKwh += mb.weekendKwh;
+    totalBuckets.weekdayKwh += mb.weekdayKwh;
+    totalBuckets.weekendHcReducedKwh += mb.weekendHcReducedKwh;
+    totalBuckets.weekendHcFullKwh += mb.weekendHcFullKwh;
+    totalBuckets.weekendPlusReducedKwh += mb.weekendPlusReducedKwh;
+    totalBuckets.weekendPlusFullKwh += mb.weekendPlusFullKwh;
+    totalBuckets.weekendPlusHcReducedKwh += mb.weekendPlusHcReducedKwh;
+    totalBuckets.weekendPlusHcFullKwh += mb.weekendPlusHcFullKwh;
+    totalBuckets.tempoBlueHc += mb.tempoBlueHc;
+    totalBuckets.tempoBlueHp += mb.tempoBlueHp;
+    totalBuckets.tempoWhiteHc += mb.tempoWhiteHc;
+    totalBuckets.tempoWhiteHp += mb.tempoWhiteHp;
+    totalBuckets.tempoRedHc += mb.tempoRedHc;
+    totalBuckets.tempoRedHp += mb.tempoRedHp;
+    totalBuckets.tempoBlueDays += mb.tempoBlueDays;
+    totalBuckets.tempoWhiteDays += mb.tempoWhiteDays;
+    totalBuckets.tempoRedDays += mb.tempoRedDays;
+    totalBuckets.zenFlexEcoHc += mb.zenFlexEcoHc;
+    totalBuckets.zenFlexEcoHp += mb.zenFlexEcoHp;
+    totalBuckets.zenFlexSobHc += mb.zenFlexSobHc;
+    totalBuckets.zenFlexSobHp += mb.zenFlexSobHp;
+  }
+
   const sortedDates = [...dailyMap.keys()].sort();
-  // Exclude Pmax-only placeholder rows (kwh === 0) from energy day counts and averages
   const energyDates = sortedDates.filter((date) => (dailyMap.get(date)?.kwh ?? 0) > 0);
   const effectiveDates = energyDates.length > 0 ? energyDates : sortedDates;
-  const totalDays = Math.max(1, effectiveDates.length);
+  const totalDays = Math.max(1, totalBuckets.days || effectiveDates.length);
   const dateFrom = effectiveDates[0] || null;
   const dateTo = effectiveDates[effectiveDates.length - 1] || null;
+  const totalKwh = totalBuckets.totalKwh;
   const avgDailyKwh = totalKwh / totalDays;
   const annualScale = 365 / totalDays;
   const annualProjectedKwh = totalKwh * annualScale;
+
+  // Coverage & seasonality assessment (no hidden extrapolation bias!)
+  const monthNums = sortedMonths.map((ym) => Number(ym.slice(5, 7)));
+  const hasWinter = monthNums.some((m) => m === 11 || m === 12 || m === 1 || m === 2 || m === 3);
+  const hasSummer = monthNums.some((m) => m >= 5 && m <= 9);
+  const coverageReliability: 'high' | 'medium' | 'low' =
+    totalDays >= 270 && hasWinter && hasSummer
+      ? 'high'
+      : totalDays >= 60
+      ? 'medium'
+      : 'low';
+  const coverageNote =
+    coverageReliability === 'high'
+      ? `Historique complet (${totalDays} jours, hiver et été couverts) : projection annuelle fiable.`
+      : coverageReliability === 'medium'
+      ? `Historique partiel (${totalDays} jours sur ${sortedMonths.length} mois${
+          hasWinter && !hasSummer ? ', saison froide uniquement' : !hasWinter && hasSummer ? ', saison chaude uniquement' : ''
+        }) : les projections annuelles Tempo/Flex sont pondérées sur le calendrier officiel (300/43/22 j).`
+      : `Échantillon court (${totalDays} jours) : privilégiez les montants constatés sur la période ; la projection annuelle comporte un biais saisonnier.`;
 
   // Power / Pmax analysis
   let maxPowerVa = 0;
@@ -1410,155 +2273,230 @@ export function computeEnergyAnalytics(options: {
   const currentTariffRow = tariffs.find((t) => t.is_current === 1) || tariffs[0];
   const selectedKva = options.powerKva || currentTariffRow?.power_kva || 6;
 
-  // Base load (talon de consommation): P5 of night hours (01h-05h)
+  // Base load (P5 of 01h–05h)
   nightPowers.sort((a, b) => a - b);
   const baseLoadW =
     nightPowers.length > 0
       ? Math.round(nightPowers[Math.floor(nightPowers.length * 0.05)])
       : Math.round((avgDailyKwh * 1000) / 24 * 0.35);
   const baseLoadAnnualKwh = Math.round((baseLoadW * 24 * 365) / 1000);
-  const baseRefPrice = currentTariffRow?.price_base || currentTariffRow?.price_hp || 0.2016;
+  const baseRefPrice = currentTariffRow?.price_base || currentTariffRow?.price_hp || 0.2001;
   const baseLoadAnnualCostEur = Number((baseLoadAnnualKwh * baseRefPrice).toFixed(0));
   const baseLoadStatus: 'low' | 'normal' | 'high' =
     baseLoadW <= 120 ? 'low' : baseLoadW <= 240 ? 'normal' : 'high';
   const baseLoadLabel =
-    baseLoadStatus === 'low'
-      ? 'Talon très maîtrisé'
-      : baseLoadStatus === 'normal'
-      ? 'Talon dans la moyenne'
-      : 'Talon élevé — veilles à vérifier';
-
-  // Apply what-if load shifting for tariff simulations
-  const shiftedKwh = totalHpKwh * shiftRatio;
-  const simHcKwh = totalHcKwh + shiftedKwh;
-  const simHpKwh = Math.max(0, totalHpKwh - shiftedKwh);
-
-  // For Tempo: shiftRatio moves HP -> HC, and redReductionRatio cuts RED_HP further
-  const simTempo = {
-    BLUE_HC: tempoBuckets.BLUE_HC + tempoBuckets.BLUE_HP * shiftRatio,
-    BLUE_HP: tempoBuckets.BLUE_HP * (1 - shiftRatio),
-    WHITE_HC: tempoBuckets.WHITE_HC + tempoBuckets.WHITE_HP * shiftRatio,
-    WHITE_HP: tempoBuckets.WHITE_HP * (1 - shiftRatio),
-    RED_HC: tempoBuckets.RED_HC + tempoBuckets.RED_HP * shiftRatio,
-    RED_HP: tempoBuckets.RED_HP * (1 - shiftRatio) * (1 - redReductionRatio),
-  };
-
-  // For Zen Flex: shiftRatio moves 7h HP -> 17h HC, redReductionRatio cuts Sobriété HP further
-  const simZenFlex = {
-    ECO_HC: zenFlexBuckets.ECO_HC + zenFlexBuckets.ECO_HP * shiftRatio,
-    ECO_HP: zenFlexBuckets.ECO_HP * (1 - shiftRatio),
-    SOB_HC: zenFlexBuckets.SOB_HC + zenFlexBuckets.SOB_HP * shiftRatio,
-    SOB_HP: zenFlexBuckets.SOB_HP * (1 - shiftRatio) * (1 - redReductionRatio),
-  };
+    baseLoadStatus === 'low' ? 'Faible (< 120 W)' : baseLoadStatus === 'normal' ? 'Modéré (120–240 W)' : 'Élevé (> 240 W)';
 
   const BONUS_DAY_LABEL: Record<number, string> = { 1: 'Lun', 3: 'Mer', 5: 'Ven' };
   const bonusLabel = BONUS_DAY_LABEL[bonusDay] || 'Mer';
 
-  // Compute cost for each tariff
-  const periodMonths = totalDays / 30.4375;
-  const comparisons: TariffComparisonItem[] = tariffs.map((t) => {
-    const subMonthly = adjustedMonthlySubscription(t.subscription_monthly, t.power_kva, selectedKva);
-    const periodSub = subMonthly * periodMonths;
-    let periodEnergy = 0;
-    const breakdown: Record<string, { kwh: number; cost: number }> = {};
+  // Build exact per-month evaluation for EVERY tariff (guarantees sum(months) === periodTotalCost!)
+  const tariffMonthEval = new Map<
+    number,
+    {
+      periodSub: number;
+      periodEnergy: number;
+      periodTotal: number;
+      breakdown: Record<string, { kwh: number; cost: number }>;
+      byMonth: Map<string, number>;
+    }
+  >();
+  for (const t of tariffs) {
+    tariffMonthEval.set(t.id, {
+      periodSub: 0,
+      periodEnergy: 0,
+      periodTotal: 0,
+      breakdown: {},
+      byMonth: new Map(),
+    });
+  }
 
-    if (t.type === 'base') {
-      const p = t.price_base ?? 0.2001;
-      periodEnergy = totalKwh * p;
-      breakdown['Base'] = { kwh: Number(totalKwh.toFixed(1)), cost: Number(periodEnergy.toFixed(2)) };
-    } else if (t.type === 'hphc') {
-      const pHp = t.price_hp ?? 0.2142;
-      const pHc = t.price_hc ?? 0.1589;
-      const cHp = simHpKwh * pHp;
-      const cHc = simHcKwh * pHc;
-      periodEnergy = cHp + cHc;
-      breakdown['Heures Pleines'] = { kwh: Number(simHpKwh.toFixed(1)), cost: Number(cHp.toFixed(2)) };
-      breakdown['Heures Creuses'] = { kwh: Number(simHcKwh.toFixed(1)), cost: Number(cHc.toFixed(2)) };
-    } else if (t.type === 'weekend') {
-      const pWk = t.price_hp ?? 0.2285;
-      const pWe = t.price_weekend ?? 0.1710;
-      const shiftedToWe = totalWeekdayKwh * (shiftRatio * 0.5);
-      const wkKwh = Math.max(0, totalWeekdayKwh - shiftedToWe);
-      const weKwh = totalWeekendKwh + shiftedToWe;
-      const cWk = wkKwh * pWk;
-      const cWe = weKwh * pWe;
-      periodEnergy = cWk + cWe;
-      breakdown['Semaine'] = { kwh: Number(wkKwh.toFixed(1)), cost: Number(cWk.toFixed(2)) };
-      breakdown['Week-End & Fériés'] = { kwh: Number(weKwh.toFixed(1)), cost: Number(cWe.toFixed(2)) };
-    } else if (t.type === 'weekend_hc') {
-      const pHp = t.price_hp ?? 0.2359;
-      const pRed = t.price_weekend ?? t.price_hc ?? 0.1762;
-      const shifted = totalWeekendHcFullKwh * shiftRatio;
-      const fullKwh = Math.max(0, totalWeekendHcFullKwh - shifted);
-      const redKwh = totalWeekendHcReducedKwh + shifted;
-      const cFull = fullKwh * pHp;
-      const cRed = redKwh * pRed;
-      periodEnergy = cFull + cRed;
-      breakdown['HP Semaine'] = { kwh: Number(fullKwh.toFixed(1)), cost: Number(cFull.toFixed(2)) };
-      breakdown['HC + WE & Fériés'] = { kwh: Number(redKwh.toFixed(1)), cost: Number(cRed.toFixed(2)) };
-    } else if (t.type === 'weekend_plus') {
-      const pWk = t.price_hp ?? 0.2259;
-      const pRed = t.price_weekend ?? 0.1691;
-      const shifted = totalWeekendPlusFullKwh * (shiftRatio * 0.5);
-      const fullKwh = Math.max(0, totalWeekendPlusFullKwh - shifted);
-      const redKwh = totalWeekendPlusReducedKwh + shifted;
-      const cFull = fullKwh * pWk;
-      const cRed = redKwh * pRed;
-      periodEnergy = cFull + cRed;
-      breakdown['Autres jours'] = { kwh: Number(fullKwh.toFixed(1)), cost: Number(cFull.toFixed(2)) };
-      breakdown[`WE + ${bonusLabel} + Fériés`] = { kwh: Number(redKwh.toFixed(1)), cost: Number(cRed.toFixed(2)) };
-    } else if (t.type === 'weekend_plus_hc') {
-      const pHp = t.price_hp ?? 0.2314;
-      const pRed = t.price_weekend ?? t.price_hc ?? 0.1731;
-      const shifted = totalWeekendPlusHcFullKwh * shiftRatio;
-      const fullKwh = Math.max(0, totalWeekendPlusHcFullKwh - shifted);
-      const redKwh = totalWeekendPlusHcReducedKwh + shifted;
-      const cFull = fullKwh * pHp;
-      const cRed = redKwh * pRed;
-      periodEnergy = cFull + cRed;
-      breakdown['HP Autres jours'] = { kwh: Number(fullKwh.toFixed(1)), cost: Number(cFull.toFixed(2)) };
-      breakdown[`HC + WE + ${bonusLabel}`] = { kwh: Number(redKwh.toFixed(1)), cost: Number(cRed.toFixed(2)) };
-    } else if (t.type === 'zen_flex') {
-      const pEcoHc = t.price_hc ?? 0.1595;
-      const pEcoHp = t.price_hp ?? 0.2142;
-      const pSobHc = t.price_tempo_red_hc ?? 0.2142;
-      const pSobHp = t.price_tempo_red_hp ?? 0.7467;
-      const cEcoHc = simZenFlex.ECO_HC * pEcoHc;
-      const cEcoHp = simZenFlex.ECO_HP * pEcoHp;
-      const cSobHc = simZenFlex.SOB_HC * pSobHc;
-      const cSobHp = simZenFlex.SOB_HP * pSobHp;
-      periodEnergy = cEcoHc + cEcoHp + cSobHc + cSobHp;
-      breakdown['Éco HC (17h/j)'] = { kwh: Number(simZenFlex.ECO_HC.toFixed(1)), cost: Number(cEcoHc.toFixed(2)) };
-      breakdown['Éco HP (7h/j)'] = { kwh: Number(simZenFlex.ECO_HP.toFixed(1)), cost: Number(cEcoHp.toFixed(2)) };
-      breakdown['Sobriété (20 j)'] = {
-        kwh: Number((simZenFlex.SOB_HC + simZenFlex.SOB_HP).toFixed(1)),
-        cost: Number((cSobHc + cSobHp).toFixed(2)),
+  for (const ym of sortedMonths) {
+    const mb = monthBucketsMap.get(ym)!;
+    for (const t of tariffs) {
+      const effectiveTariff = resolveTariffForMonth(t, ym, pricingMode);
+      const ev = evaluateTariffOnBuckets({
+        tariff: effectiveTariff,
+        buckets: mb,
+        selectedKva,
+        shiftRatio,
+        redReductionRatio,
+        bonusLabel,
+      });
+      const acc = tariffMonthEval.get(t.id)!;
+      acc.periodSub += ev.subCost;
+      acc.periodEnergy += ev.energyCost;
+      acc.periodTotal += ev.totalCost;
+      acc.byMonth.set(ym, ev.totalCost);
+      for (const [k, v] of Object.entries(ev.breakdown)) {
+        const cur = acc.breakdown[k] || { kwh: 0, cost: 0 };
+        cur.kwh += v.kwh;
+        cur.cost += v.cost;
+        acc.breakdown[k] = cur;
+      }
+    }
+  }
+
+  // Monthly profitability table (exact month-by-month winners & deltas vs current contract)
+  const currentId = currentTariffRow?.id ?? tariffs[0]?.id ?? null;
+  const monthlyProfitability: MonthlyProfitabilityRow[] = sortedMonths.map((ym) => {
+    const mb = monthBucketsMap.get(ym)!;
+    const mNum = Number(ym.slice(5, 7));
+    const season: 'winter' | 'summer' = mNum === 11 || mNum === 12 || mNum === 1 || mNum === 2 || mNum === 3 ? 'winter' : 'summer';
+    const histPeriod = getHistoryPeriodForMonth(ym);
+    const currentCost = currentId !== null ? (tariffMonthEval.get(currentId)?.byMonth.get(ym) ?? 0) : 0;
+
+    const byTariff = tariffs.map((t) => {
+      const cost = tariffMonthEval.get(t.id)?.byMonth.get(ym) ?? 0;
+      const deltaVsCurrent = currentCost - cost; // positive = savings vs current
+      return {
+        tariffId: t.id,
+        code: t.code,
+        name: t.name,
+        cost: Number(cost.toFixed(2)),
+        deltaVsCurrent: Number(deltaVsCurrent.toFixed(2)),
+        profitable: deltaVsCurrent > 0.05,
       };
-    } else if (t.type === 'tempo') {
-      const cBHC = simTempo.BLUE_HC * (t.price_tempo_blue_hc ?? 0.1356);
-      const cBHP = simTempo.BLUE_HP * (t.price_tempo_blue_hp ?? 0.1654);
-      const cWHC = simTempo.WHITE_HC * (t.price_tempo_white_hc ?? 0.1536);
-      const cWHP = simTempo.WHITE_HP * (t.price_tempo_white_hp ?? 0.1921);
-      const cRHC = simTempo.RED_HC * (t.price_tempo_red_hc ?? 0.1615);
-      const cRHP = simTempo.RED_HP * (t.price_tempo_red_hp ?? 0.7295);
-      periodEnergy = cBHC + cBHP + cWHC + cWHP + cRHC + cRHP;
-      breakdown['Bleu (HC+HP)'] = {
-        kwh: Number((simTempo.BLUE_HC + simTempo.BLUE_HP).toFixed(1)),
-        cost: Number((cBHC + cBHP).toFixed(2)),
-      };
-      breakdown['Blanc (HC+HP)'] = {
-        kwh: Number((simTempo.WHITE_HC + simTempo.WHITE_HP).toFixed(1)),
-        cost: Number((cWHC + cWHP).toFixed(2)),
-      };
-      breakdown['Rouge (HC+HP)'] = {
-        kwh: Number((simTempo.RED_HC + simTempo.RED_HP).toFixed(1)),
-        cost: Number((cRHC + cRHP).toFixed(2)),
-      };
+    });
+
+    const sortedByCost = [...byTariff].sort((a, b) => a.cost - b.cost);
+    const best = sortedByCost[0] || null;
+
+    return {
+      month: ym,
+      days: mb.days,
+      kwh: Number(mb.totalKwh.toFixed(1)),
+      avgDailyKwh: Number((mb.totalKwh / Math.max(1, mb.days)).toFixed(2)),
+      hcSharePct: mb.totalKwh > 0 ? Math.round((mb.hcKwh / mb.totalKwh) * 100) : 0,
+      weekendSharePct: mb.totalKwh > 0 ? Math.round((mb.weekendKwh / mb.totalKwh) * 100) : 0,
+      season,
+      tempoRedDays: mb.tempoRedDays,
+      tempoWhiteDays: mb.tempoWhiteDays,
+      tariffPeriodLabel: pricingMode === 'historical' ? histPeriod.label : 'Grille actuelle',
+      currentCost: Number(currentCost.toFixed(2)),
+      bestOfferId: best?.tariffId ?? null,
+      bestOfferName: best?.name ?? null,
+      bestCost: best?.cost ?? 0,
+      maxSavingsEur: best ? Number((currentCost - best.cost).toFixed(2)) : 0,
+      byTariff,
+    };
+  });
+
+  // Compute normalized 365-day annual projection (using CURRENT grid + proper calendar weighting for Tempo/Flex)
+  const computeAnnualProjectedEnergyCurrent = (t: EnergyTariffRow): number => {
+    const curEval = evaluateTariffOnBuckets({
+      tariff: t,
+      buckets: totalBuckets,
+      selectedKva,
+      shiftRatio,
+      redReductionRatio,
+      bonusLabel,
+    });
+    if (totalDays >= 300 || (t.type !== 'tempo' && t.type !== 'zen_flex')) {
+      return curEval.energyCost * annualScale;
     }
 
-    const periodTotal = periodSub + periodEnergy;
-    const annualProjectedCost = subMonthly * 12 + periodEnergy * annualScale;
-    const effPrice = totalKwh > 0 ? periodTotal / totalKwh : 0;
+    // Calendar-normalized annual projection when < 300 days (avoids 104 Red days in December or 0 Red days in July!)
+    const avgTempoHcRatio =
+      totalKwh > 0
+        ? (totalBuckets.tempoBlueHc + totalBuckets.tempoWhiteHc + totalBuckets.tempoRedHc) / totalKwh
+        : 0.32;
+
+    if (t.type === 'tempo') {
+      const blueDayHc =
+        totalBuckets.tempoBlueDays > 0
+          ? totalBuckets.tempoBlueHc / totalBuckets.tempoBlueDays
+          : avgDailyKwh * avgTempoHcRatio;
+      const blueDayHp =
+        totalBuckets.tempoBlueDays > 0
+          ? totalBuckets.tempoBlueHp / totalBuckets.tempoBlueDays
+          : avgDailyKwh * (1 - avgTempoHcRatio);
+      const whiteDayHc =
+        totalBuckets.tempoWhiteDays > 0 ? totalBuckets.tempoWhiteHc / totalBuckets.tempoWhiteDays : blueDayHc * 1.15;
+      const whiteDayHp =
+        totalBuckets.tempoWhiteDays > 0 ? totalBuckets.tempoWhiteHp / totalBuckets.tempoWhiteDays : blueDayHp * 1.15;
+      const redDayHc =
+        totalBuckets.tempoRedDays > 0 ? totalBuckets.tempoRedHc / totalBuckets.tempoRedDays : blueDayHc * 1.2;
+      const redDayHp =
+        totalBuckets.tempoRedDays > 0 ? totalBuckets.tempoRedHp / totalBuckets.tempoRedDays : blueDayHp * 1.2;
+
+      const annBlueHc = 300 * (blueDayHc + blueDayHp * shiftRatio);
+      const annBlueHp = 300 * (blueDayHp * (1 - shiftRatio));
+      const annWhiteHc = 43 * (whiteDayHc + whiteDayHp * shiftRatio);
+      const annWhiteHp = 43 * (whiteDayHp * (1 - shiftRatio));
+      const annRedHc = 22 * (redDayHc + redDayHp * shiftRatio);
+      const annRedHp = 22 * (redDayHp * (1 - shiftRatio) * (1 - redReductionRatio));
+
+      return (
+        annBlueHc * (t.price_tempo_blue_hc ?? 0.1356) +
+        annBlueHp * (t.price_tempo_blue_hp ?? 0.1654) +
+        annWhiteHc * (t.price_tempo_white_hc ?? 0.1536) +
+        annWhiteHp * (t.price_tempo_white_hp ?? 0.1921) +
+        annRedHc * (t.price_tempo_red_hc ?? 0.1615) +
+        annRedHp * (t.price_tempo_red_hp ?? 0.7295)
+      );
+    }
+
+    // Zen Flex: 345 Éco days + 20 Sobriété days
+    const ecoDays = Math.max(0, totalBuckets.tempoBlueDays + totalBuckets.tempoWhiteDays);
+    const sobDays = totalBuckets.tempoRedDays;
+    const avgFlexHcRatio =
+      totalKwh > 0 ? (totalBuckets.zenFlexEcoHc + totalBuckets.zenFlexSobHc) / totalKwh : 0.68;
+    const ecoDayHc = ecoDays > 0 ? totalBuckets.zenFlexEcoHc / ecoDays : avgDailyKwh * avgFlexHcRatio;
+    const ecoDayHp = ecoDays > 0 ? totalBuckets.zenFlexEcoHp / ecoDays : avgDailyKwh * (1 - avgFlexHcRatio);
+    const sobDayHc = sobDays > 0 ? totalBuckets.zenFlexSobHc / sobDays : ecoDayHc * 1.15;
+    const sobDayHp = sobDays > 0 ? totalBuckets.zenFlexSobHp / sobDays : ecoDayHp * 1.15;
+
+    const annEcoHc = 345 * (ecoDayHc + ecoDayHp * shiftRatio);
+    const annEcoHp = 345 * (ecoDayHp * (1 - shiftRatio));
+    const annSobHc = 20 * (sobDayHc + sobDayHp * shiftRatio);
+    const annSobHp = 20 * (sobDayHp * (1 - shiftRatio) * (1 - redReductionRatio));
+
+    return (
+      annEcoHc * (t.price_hc ?? 0.1595) +
+      annEcoHp * (t.price_hp ?? 0.2142) +
+      annSobHc * (t.price_tempo_red_hc ?? 0.2142) +
+      annSobHp * (t.price_tempo_red_hp ?? 0.7467)
+    );
+  };
+
+  const comparisons: TariffComparisonItem[] = tariffs.map((t) => {
+    const acc = tariffMonthEval.get(t.id)!;
+    const subMonthly = adjustedMonthlySubscription(t.subscription_monthly, t.power_kva, selectedKva);
+    const annualEnergy = computeAnnualProjectedEnergyCurrent(t);
+    const annualProjectedCost = subMonthly * 12 + annualEnergy;
+    const effPrice = totalKwh > 0 ? acc.periodTotal / totalKwh : 0;
+    const meta = getContractMeta(t);
+
+    // Per-month profitability summary vs current contract
+    let profitableMonths = 0;
+    let losingMonths = 0;
+    let winterDeltaEur = 0;
+    let summerDeltaEur = 0;
+    let bestMonth: { month: string; deltaEur: number } | null = null;
+    let worstMonth: { month: string; deltaEur: number } | null = null;
+
+    for (const mp of monthlyProfitability) {
+      const entry = mp.byTariff.find((x) => x.tariffId === t.id);
+      if (!entry) continue;
+      if (entry.deltaVsCurrent > 0.05) profitableMonths++;
+      else if (entry.deltaVsCurrent < -0.05) losingMonths++;
+      if (mp.season === 'winter') winterDeltaEur += entry.deltaVsCurrent;
+      else summerDeltaEur += entry.deltaVsCurrent;
+      if (!bestMonth || entry.deltaVsCurrent > bestMonth.deltaEur) {
+        bestMonth = { month: mp.month, deltaEur: entry.deltaVsCurrent };
+      }
+      if (!worstMonth || entry.deltaVsCurrent < worstMonth.deltaEur) {
+        worstMonth = { month: mp.month, deltaEur: entry.deltaVsCurrent };
+      }
+    }
+
+    const cleanBreakdown: Record<string, { kwh: number; cost: number }> = {};
+    for (const [k, v] of Object.entries(acc.breakdown)) {
+      cleanBreakdown[k] = { kwh: Number(v.kwh.toFixed(1)), cost: Number(v.cost.toFixed(2)) };
+    }
+
+    const sensMove = Math.round(annualEnergy * 0.1 * meta.kwhMarketExposure);
 
     return {
       tariffId: t.id,
@@ -1569,28 +2507,138 @@ export function computeEnergyAnalytics(options: {
       isCurrent: t.is_current === 1,
       powerKva: selectedKva,
       subscriptionMonthly: subMonthly,
-      periodSubscriptionCost: Number(periodSub.toFixed(2)),
-      periodEnergyCost: Number(periodEnergy.toFixed(2)),
-      periodTotalCost: Number(periodTotal.toFixed(2)),
+      periodSubscriptionCost: Number(acc.periodSub.toFixed(2)),
+      periodEnergyCost: Number(acc.periodEnergy.toFixed(2)),
+      periodTotalCost: Number(acc.periodTotal.toFixed(2)),
+      savingsVsCurrentPeriod: 0,
       annualProjectedCost: Number(annualProjectedCost.toFixed(0)),
       effectivePricePerKwh: Number(effPrice.toFixed(4)),
       savingsVsCurrentAnnual: 0,
-      breakdown,
+      breakdown: cleanBreakdown,
       notes: t.notes,
+      regime: meta.regime,
+      regimeLabel: meta.regimeLabel,
+      revisionRule: meta.revisionRule,
+      sensitivityPlus10Eur: sensMove,
+      sensitivityMinus10Eur: -sensMove,
+      periodSummary: {
+        profitableMonths,
+        losingMonths,
+        totalMonths: monthlyProfitability.length,
+        winterDeltaEur: Number(winterDeltaEur.toFixed(2)),
+        summerDeltaEur: Number(summerDeltaEur.toFixed(2)),
+        bestMonth,
+        worstMonth,
+      },
     };
   });
 
-  comparisons.sort((a, b) => a.annualProjectedCost - b.annualProjectedCost);
+  comparisons.sort((a, b) => a.periodTotalCost - b.periodTotalCost);
   const currentComparison = comparisons.find((c) => c.isCurrent) || comparisons[0] || null;
   if (currentComparison) {
     for (const c of comparisons) {
+      c.savingsVsCurrentPeriod = Number((currentComparison.periodTotalCost - c.periodTotalCost).toFixed(2));
       c.savingsVsCurrentAnnual = Math.round(currentComparison.annualProjectedCost - c.annualProjectedCost);
     }
   }
   const bestTariff = comparisons[0] || null;
 
+  // Exact mathematical breakevens
+  const hcSharePct = totalKwh > 0 ? Number(((totalBuckets.hcKwh / totalKwh) * 100).toFixed(1)) : 0;
+  const weekendSharePct = totalKwh > 0 ? Number(((totalBuckets.weekendKwh / totalKwh) * 100).toFixed(1)) : 0;
+  const breakevens: BreakevenIndicator[] = [];
+
+  const tBase = tariffs.find((t) => t.code === 'edf_base');
+  const tHphc = tariffs.find((t) => t.code === 'edf_hphc');
+  const tWe = tariffs.find((t) => t.code === 'edf_zen_weekend');
+  const tFixe = tariffs.find((t) => t.code === 'edf_zen_fixe_base');
+  const tTempo = tariffs.find((t) => t.code === 'edf_tempo');
+
+  if (tBase && tHphc && annualProjectedKwh > 0) {
+    const pBase = tBase.price_base ?? 0.2001;
+    const pHp = tHphc.price_hp ?? 0.2142;
+    const pHc = tHphc.price_hc ?? 0.1589;
+    const subDelta =
+      (adjustedMonthlySubscription(tHphc.subscription_monthly, tHphc.power_kva, selectedKva) -
+        adjustedMonthlySubscription(tBase.subscription_monthly, tBase.power_kva, selectedKva)) *
+      12;
+    const thresholdPct = (((pHp - pBase) * annualProjectedKwh + subDelta) / ((pHp - pHc) * annualProjectedKwh)) * 100;
+    const margin = hcSharePct - thresholdPct;
+    breakevens.push({
+      id: 'hphc-vs-base',
+      label: 'Seuil HP / HC',
+      comparison: 'Tarif Bleu HP/HC vs Base',
+      thresholdLabel: `${thresholdPct.toFixed(1)} % en HC`,
+      measuredLabel: `${hcSharePct.toFixed(1)} % mesuré`,
+      marginLabel: `${margin >= 0 ? '+' : ''}${margin.toFixed(1)} pts`,
+      isProfitable: margin >= 0,
+      detail: `À ${pHp.toFixed(4)} €/kWh HP et ${pHc.toFixed(4)} €/kWh HC, l’option HP/HC devient rentable dès ${thresholdPct.toFixed(1)} % de consommation en Heures Creuses.`,
+    });
+  }
+
+  if (tBase && tWe && annualProjectedKwh > 0) {
+    const pBase = tBase.price_base ?? 0.2001;
+    const pWk = tWe.price_hp ?? 0.2285;
+    const pWe = tWe.price_weekend ?? 0.1710;
+    const thresholdPct = ((pWk - pBase) / (pWk - pWe)) * 100;
+    const margin = weekendSharePct - thresholdPct;
+    breakevens.push({
+      id: 'weekend-vs-base',
+      label: 'Seuil Week-End',
+      comparison: 'EDF Zen Week-End vs TRV Base',
+      thresholdLabel: `${thresholdPct.toFixed(1)} % le WE/fériés`,
+      measuredLabel: `${weekendSharePct.toFixed(1)} % mesuré`,
+      marginLabel: `${margin >= 0 ? '+' : ''}${margin.toFixed(1)} pts`,
+      isProfitable: margin >= 0,
+      detail: `La majoration en semaine (${pWk.toFixed(4)} € vs ${pBase.toFixed(4)} €) impose au moins ${thresholdPct.toFixed(1)} % de consommation le week-end et jours fériés.`,
+    });
+  }
+
+  if (tBase && tFixe && annualProjectedKwh > 0) {
+    const pBase = tBase.price_base ?? 0.2001;
+    const pFixe = tFixe.price_base ?? 0.2082;
+    const premiumPct = ((pFixe - pBase) / pBase) * 100;
+    const annualPremiumEur = (pFixe - pBase) * annualProjectedKwh;
+    breakevens.push({
+      id: 'fixe-vs-trv',
+      label: 'Prime Prix Fixe (2 ans)',
+      comparison: 'EDF Zen Fixe vs TRV Base',
+      thresholdLabel: `Hausse TRV > +${premiumPct.toFixed(1)} %`,
+      measuredLabel: `Surcoût actuel +${Math.round(annualPremiumEur)} €/an`,
+      marginLabel: `${premiumPct >= 0 ? '+' : ''}${premiumPct.toFixed(1)} %`,
+      isProfitable: premiumPct <= 0,
+      detail: `Souscrire un prix fixe 2 ans coûte ${Math.round(annualPremiumEur)} €/an de prime de couverture aujourd’hui ; il ne devient gagnant que si le TRV monte de plus de ${premiumPct.toFixed(1)} % en moyenne sur 24 mois.`,
+    });
+  }
+
+  if (tBase && tTempo && annualProjectedKwh > 0) {
+    const tempoCmp = comparisons.find((c) => c.code === 'edf_tempo');
+    const baseCmp = comparisons.find((c) => c.code === 'edf_base');
+    if (tempoCmp && baseCmp) {
+      const gainEur = baseCmp.annualProjectedCost - tempoCmp.annualProjectedCost;
+      const redHpPrice = tTempo.price_tempo_red_hp ?? 0.7295;
+      const extraRedKwhMargin = gainEur > 0 ? Math.round(gainEur / Math.max(0.01, redHpPrice - (tBase.price_base ?? 0.2001))) : 0;
+      breakevens.push({
+        id: 'tempo-vs-base',
+        label: 'Marge Jours Rouges',
+        comparison: 'EDF Tempo vs TRV Base',
+        thresholdLabel: gainEur > 0 ? `+${extraRedKwhMargin} kWh HP Rouge tolérés` : 'Seuil dépassé',
+        measuredLabel:
+          totalBuckets.tempoRedDays > 0
+            ? `${(totalBuckets.tempoRedHp / totalBuckets.tempoRedDays).toFixed(1)} kWh/j Rouge HP`
+            : 'Aucun jour Rouge observé',
+        marginLabel: `${gainEur >= 0 ? '+' : ''}${gainEur} €/an`,
+        isProfitable: gainEur > 0,
+        detail:
+          gainEur > 0
+            ? `Sur 12 mois normalisés, Tempo économise ${gainEur} €/an face au TRV Base (soit une marge de ${extraRedKwhMargin} kWh en HP Rouge avant bascule).`
+            : `Avec votre profil en jours Rouges, Tempo revient ${Math.abs(gainEur)} €/an plus cher que le TRV Base.`,
+      });
+    }
+  }
+
   // Daily series with anomaly detection (mean + 1.8 * stddev)
-  const dailyKwhVals = sortedDates.map((d) => dailyMap.get(d)!.kwh);
+  const dailyKwhVals = effectiveDates.map((d) => dailyMap.get(d)!.kwh);
   const variance =
     dailyKwhVals.reduce((acc, v) => acc + (v - avgDailyKwh) ** 2, 0) / Math.max(1, dailyKwhVals.length);
   const stdDev = Math.sqrt(variance);
@@ -1609,26 +2657,14 @@ export function computeEnergyAnalytics(options: {
     };
   });
 
-  // Monthly series
-  const monthlyAcc = new Map<string, { kwh: number; hcKwh: number; days: number }>();
-  for (const ds of dailySeries) {
-    const ym = ds.date.slice(0, 7);
-    const cur = monthlyAcc.get(ym) || { kwh: 0, hcKwh: 0, days: 0 };
-    cur.kwh += ds.kwh;
-    cur.hcKwh += ds.hcKwh;
-    cur.days += 1;
-    monthlyAcc.set(ym, cur);
-  }
-  const refEffPrice = currentComparison?.effectivePricePerKwh || 0.22;
-  const monthlySeries = [...monthlyAcc.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, v]) => ({
-      month,
-      kwh: Number(v.kwh.toFixed(1)),
-      avgDailyKwh: Number((v.kwh / Math.max(1, v.days)).toFixed(2)),
-      hcSharePct: v.kwh > 0 ? Math.round((v.hcKwh / v.kwh) * 100) : 0,
-      estimatedCost: Number((v.kwh * refEffPrice).toFixed(2)),
-    }));
+  // Coherent monthly series directly derived from monthlyProfitability
+  const monthlySeries = monthlyProfitability.map((mp) => ({
+    month: mp.month,
+    kwh: mp.kwh,
+    avgDailyKwh: mp.avgDailyKwh,
+    hcSharePct: mp.hcSharePct,
+    estimatedCost: mp.currentCost,
+  }));
 
   // Hourly profile
   const hourlyProfile = Array.from({ length: 24 }, (_, hour) => {
@@ -1646,7 +2682,7 @@ export function computeEnergyAnalytics(options: {
   const DOW_LABELS = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
   const dowOrder = [1, 2, 3, 4, 5, 6, 0];
   const weekdayProfile = dowOrder.map((dow) => {
-    const daysOfDow = dailySeries.filter((d) => dailyMap.get(d.date)!.dow === dow);
+    const daysOfDow = dailySeries.filter((d) => dailyMap.get(d.date)!.dow === dow && d.kwh > 0);
     const sumK = daysOfDow.reduce((a, b) => a + b.kwh, 0);
     const sumHc = daysOfDow.reduce((a, b) => a + b.hcKwh, 0);
     return {
@@ -1671,7 +2707,7 @@ export function computeEnergyAnalytics(options: {
     }
   }
 
-  // Top 10 peaks (O(n) selection instead of copying & sorting the entire readings array)
+  // Top 10 peaks
   const topPeakRows: Array<(typeof readings)[number]> = [];
   for (const r of readings) {
     if (topPeakRows.length < 10) {
@@ -1691,10 +2727,7 @@ export function computeEnergyAnalytics(options: {
     kwh: Number(r.kwh.toFixed(3)),
   }));
 
-  // Optimal HC windows (computed on load-curve kWh so ratios remain accurate)
-  const loadCurveTotalKwh = hasLoadCurve
-    ? readings.reduce((s, r) => s + r.kwh, 0)
-    : totalKwh;
+  const loadCurveTotalKwh = hasLoadCurve ? readingTotalKwh : totalKwh;
   const optimalHcWindows = candidateWindows
     .map((cw) => ({
       range: cw.range,
@@ -1704,25 +2737,17 @@ export function computeEnergyAnalytics(options: {
     }))
     .sort((a, b) => b.hcSharePct - a.hcSharePct);
 
-  // Generate personalized actionable recommendations ("Quand & Comment")
+  // Strictly factual, quantitative findings (zero generic marketing filler)
   const recommendations: EnergyRecommendation[] = [];
-  const hcSharePct = totalKwh > 0 ? Math.round((totalHcKwh / totalKwh) * 100) : 0;
-  const weekendSharePct = totalKwh > 0 ? Math.round((totalWeekendKwh / totalKwh) * 100) : 0;
-
-  if (bestTariff && currentComparison && bestTariff.tariffId !== currentComparison.tariffId && bestTariff.savingsVsCurrentAnnual >= 25) {
+  if (bestTariff && currentComparison && bestTariff.tariffId !== currentComparison.tariffId && bestTariff.savingsVsCurrentAnnual >= 20) {
     recommendations.push({
       id: 'best-tariff',
       priority: 'high',
       category: 'abonnement',
-      title: `Passer sur « ${bestTariff.name} »`,
+      title: `Écart tarifaire : ${bestTariff.name} (${bestTariff.regimeLabel})`,
       impactEurYear: bestTariff.savingsVsCurrentAnnual,
-      description: `D’après ta courbe de charge réelle (${totalDays} jours), cet abonnement revient à ${bestTariff.annualProjectedCost} €/an contre ${currentComparison.annualProjectedCost} €/an sur ton contrat actuel.`,
-      action:
-        bestTariff.type === 'tempo'
-          ? 'Pense à activer les alertes veille de jour Rouge (22 jours/an) pour éviter le four, lave-linge et sèche-linge entre 6h et 22h.'
-          : bestTariff.type === 'hphc'
-          ? `Avec ${hcSharePct} % de conso déjà en Heures Creuses, l’option HP/HC est rentabilisée immédiatement.`
-          : 'Un changement d’offre chez EDF ou un fournisseur alternatif est gratuit et sans coupure grâce au compteur Linky.',
+      description: `Sur la période analysée (${totalDays} j), coût constaté ${bestTariff.periodTotalCost.toFixed(2)} € vs ${currentComparison.periodTotalCost.toFixed(2)} € sur votre contrat actuel (rentable ${bestTariff.periodSummary.profitableMonths}/${bestTariff.periodSummary.totalMonths} mois).`,
+      action: bestTariff.revisionRule,
     });
   }
 
@@ -1735,10 +2760,10 @@ export function computeEnergyAnalytics(options: {
         id: 'kva-downsize',
         priority: 'high',
         category: 'puissance',
-        title: `Baisser la puissance souscrite de ${selectedKva} kVA à ${recommendedKva} kVA`,
+        title: `Puissance souscrite surdimensionnée (${selectedKva} kVA → ${recommendedKva} kVA)`,
         impactEurYear: subSaving,
-        description: `Ta puissance maximale enregistrée est de ${(maxPowerVa / 1000).toFixed(2)} kVA (P99 à ${(p99PowerW / 1000).toFixed(2)} kW). Ton abonnement ${selectedKva} kVA est surdimensionné.`,
-        action: `Demande la baisse à ${recommendedKva} kVA depuis l’espace client de ton fournisseur (changement Linky à distance sous 24h, ~4 € une seule fois).`,
+        description: `Pmax mesurée : ${(maxPowerVa / 1000).toFixed(2)} kVA (P99 : ${(p99PowerW / 1000).toFixed(2)} kW). Depuis le passage de la TVA abonnement à 20 % (août 2025), chaque palier kVA superflu coûte ~48 €/an.`,
+        action: `Palier ${recommendedKva} kVA suffisant sans marge critique.`,
       });
     }
   } else if (recommendedKva > selectedKva) {
@@ -1746,57 +2771,25 @@ export function computeEnergyAnalytics(options: {
       id: 'kva-risk',
       priority: 'medium',
       category: 'puissance',
-      title: `Pics proches ou au-dessus de ${selectedKva} kVA`,
+      title: `Dépassement de palier (${(maxPowerVa / 1000).toFixed(2)} kVA > ${selectedKva} kVA)`,
       impactEurYear: null,
-      description: `Ta puissance max atteint ${(maxPowerVa / 1000).toFixed(2)} kVA. Risque de disjonction si plusieurs gros appareils tournent ensemble.`,
-      action: 'Décale le lancement du lave-linge / sèche-linge hors des heures de cuisson (19h–21h) pour éviter de devoir monter en puissance.',
-    });
-  }
-
-  // Peak hours recommendation
-  const peakHours = [...hourlyProfile].sort((a, b) => b.avgPowerW - a.avgPowerW).slice(0, 3);
-  if (hasLoadCurve && peakHours.length > 0 && peakHours[0].avgPowerW > 0) {
-    const peakLabels = peakHours.map((p) => `${String(p.hour).padStart(2, '0')}h`).join(', ');
-    const potentialShiftEur = Math.round(totalHpKwh * 0.2 * 0.045 * annualScale);
-    recommendations.push({
-      id: 'peak-hours',
-      priority: hcSharePct < 35 ? 'high' : 'medium',
-      category: 'horaire',
-      title: `Tes pics sont à ${peakLabels} — décale les appareils programmables`,
-      impactEurYear: potentialShiftEur > 10 ? potentialShiftEur : null,
-      description: `Ta part actuelle en Heures Creuses est de ${hcSharePct} %. Lave-linge, lave-vaisselle et sèche-linge représentent typiquement 15 à 25 % de la facture.`,
-      action: `Utilise le départ différé après ${hcRangesStr.split('-')[0] || '22h00'} (ou le week-end). La plage Enedis la plus favorable pour tes habitudes actuelles est : ${optimalHcWindows[0]?.label || '22h00–06h00'} (${optimalHcWindows[0]?.hcSharePct || hcSharePct} % en HC).`,
-    });
-  }
-
-  // Base load recommendation
-  if (baseLoadW > 180) {
-    const reducibleW = Math.max(30, baseLoadW - 120);
-    const savingBase = Math.round(((reducibleW * 24 * 365) / 1000) * baseRefPrice);
-    recommendations.push({
-      id: 'base-load',
-      priority: baseLoadW > 250 ? 'high' : 'medium',
-      category: 'veille',
-      title: `Talon de veille nocturne de ${baseLoadW} W (${baseLoadAnnualCostEur} €/an)`,
-      impactEurYear: savingBase,
-      description: `Même la nuit entre 1h et 5h, l’appartement consomme en permanence ${baseLoadW} W (~${baseLoadAnnualKwh} kWh/an).`,
-      action: 'Vérifie les multiprises TV/console/bureau, le réglage du réfrigérateur/congélateur (joints/givre), la box internet ou un appareil laissé en veille.',
-    });
-  } else if (baseLoadW > 0) {
-    recommendations.push({
-      id: 'base-load-ok',
-      priority: 'info',
-      category: 'veille',
-      title: `Excellent talon de veille : ${baseLoadW} W (${baseLoadAnnualCostEur} €/an)`,
-      impactEurYear: null,
-      description: `Ta consommation permanente de fond est très propre (~${baseLoadAnnualKwh} kWh/an).`,
-      action: 'Continue ainsi : tes principaux leviers d’économie sont le choix du tarif et le décalage des cycles gros électroménager.',
+      description: `Des appels de puissance dépassent ${selectedKva} kVA (risque de coupure disjoncteur Linky).`,
+      action: `Palier ${recommendedKva} kVA recommandé ou écrêtage des appareils simultanés.`,
     });
   }
 
   return {
     hasData: true,
     hasLoadCurve,
+    pricingMode,
+    dataCoverage: {
+      days: totalDays,
+      monthsCovered: sortedMonths.length,
+      hasWinter,
+      hasSummer,
+      reliability: coverageReliability,
+      note: coverageNote,
+    },
     summary: {
       dateFrom,
       dateTo,
@@ -1805,8 +2798,8 @@ export function computeEnergyAnalytics(options: {
       totalKwh: Number(totalKwh.toFixed(1)),
       avgDailyKwh: Number(avgDailyKwh.toFixed(2)),
       annualProjectedKwh: Math.round(annualProjectedKwh),
-      hcSharePct,
-      weekendSharePct,
+      hcSharePct: Math.round(hcSharePct),
+      weekendSharePct: Math.round(weekendSharePct),
       co2KgAnnual: Math.round(annualProjectedKwh * 0.055),
       tempoSyncedDays: tempoMap.size,
     },
@@ -1830,6 +2823,9 @@ export function computeEnergyAnalytics(options: {
     tariffs: comparisons,
     bestTariff,
     currentTariff: currentComparison,
+    monthlyProfitability,
+    breakevens,
+    tariffHistory: TARIFF_HISTORY_PERIODS,
     optimalHcWindows,
     hourlyProfile,
     weekdayProfile,

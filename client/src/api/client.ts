@@ -10,6 +10,7 @@ import type {
   EmailLog,
   EnergyAnalytics,
   EnergyApiConfig,
+  EnergyLoadCurve,
   EnergyTariff,
   FurnishingConstraint,
   FurnishingItem,
@@ -446,6 +447,7 @@ export const api = {
     redReductionPct?: number;
     powerKva?: number;
     bonusDay?: number;
+    pricingMode?: 'current' | 'historical';
   }) => {
     const qs = new URLSearchParams();
     if (params?.from) qs.set('from', params.from);
@@ -455,8 +457,17 @@ export const api = {
     if (params?.redReductionPct !== undefined) qs.set('redReductionPct', String(params.redReductionPct));
     if (params?.powerKva !== undefined) qs.set('powerKva', String(params.powerKva));
     if (params?.bonusDay !== undefined) qs.set('bonusDay', String(params.bonusDay));
+    if (params?.pricingMode) qs.set('pricingMode', params.pricingMode);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<EnergyAnalytics>(`/api/energy/analytics${suffix}`);
+  },
+  getEnergyLoadCurve: (params?: { date?: string; span?: 1 | 7; hcRanges?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.date) qs.set('date', params.date);
+    if (params?.span) qs.set('span', String(params.span));
+    if (params?.hcRanges) qs.set('hcRanges', params.hcRanges);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<EnergyLoadCurve>(`/api/energy/load-curve${suffix}`);
   },
   getEnergyTariffs: () => request<{ tariffs: EnergyTariff[] }>('/api/energy/tariffs'),
   createEnergyTariff: (payload: Partial<EnergyTariff> & { is_current?: boolean; enabled?: boolean }) =>

@@ -4,6 +4,7 @@ import { db, getSetting, setSetting } from '../db.js';
 import { requireAuth } from '../auth.js';
 import {
   computeEnergyAnalytics,
+  getEnergyLoadCurve,
   importEnergyText,
   seedDemoEnergyData,
   syncFromExternalApi,
@@ -23,6 +24,7 @@ router.get('/analytics', (req, res) => {
   const redReductionPct = Number(req.query.redReductionPct || 0);
   const powerKva = req.query.powerKva ? Number(req.query.powerKva) : undefined;
   const bonusDay = req.query.bonusDay ? Number(req.query.bonusDay) : undefined;
+  const pricingMode = req.query.pricingMode === 'historical' ? 'historical' : 'current';
 
   const result = computeEnergyAnalytics({
     from,
@@ -32,8 +34,21 @@ router.get('/analytics', (req, res) => {
     redReductionPct: Number.isFinite(redReductionPct) ? redReductionPct : 0,
     powerKva: powerKva && [3, 6, 9, 12, 15].includes(powerKva) ? powerKva : undefined,
     bonusDay: bonusDay && [1, 3, 5].includes(bonusDay) ? bonusDay : undefined,
+    pricingMode,
   });
 
+  res.json(result);
+});
+
+// Explicit 30-min load curve (1 day or 7 consecutive days)
+router.get('/load-curve', (req, res) => {
+  const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : undefined;
+  const span = Number(req.query.span) === 7 ? 7 : 1;
+  const hcRanges =
+    typeof req.query.hcRanges === 'string' && req.query.hcRanges.trim()
+      ? req.query.hcRanges.trim()
+      : getSetting('energy_hc_ranges', '22:00-06:00');
+  const result = getEnergyLoadCurve({ date, span, hcRanges });
   res.json(result);
 });
 

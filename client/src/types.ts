@@ -528,6 +528,113 @@ export interface EnergyTariff {
   notes: string;
 }
 
+export type ContractRegime = 'TRV' | 'indexe_trv' | 'prix_fixe' | 'marche_libre';
+
+export interface TariffHistoryEntry {
+  id: string;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  label: string;
+  event: string;
+  sub6Monthly: number;
+  baseKwh: number;
+  hpKwh: number;
+  hcKwh: number;
+  tempoBlueHc: number;
+  tempoBlueHp: number;
+  tempoWhiteHc: number;
+  tempoWhiteHp: number;
+  tempoRedHc: number;
+  tempoRedHp: number;
+  tempoSub6Monthly: number;
+  zenOnlineBase: number;
+  zenOnlineHp: number;
+  zenOnlineHc: number;
+  zenFixeBase: number;
+  zenFixeHp: number;
+  zenFixeHc: number;
+  zenWeWk: number;
+  zenWe: number;
+  zenFlexEcoHc: number;
+  zenFlexEcoHp: number;
+  zenFlexSobHc: number;
+  zenFlexSobHp: number;
+  marcheM10Base: number;
+  hphcBreakevenPct: number;
+}
+
+export interface LoadCurvePoint {
+  ts: string;
+  date: string;
+  hour: number;
+  minute: number;
+  powerW: number;
+  powerKw: number;
+  kwh: number;
+  isHc: boolean;
+  isWeekend: boolean;
+  tempoColor: 'BLUE' | 'WHITE' | 'RED';
+  estCostEur: number;
+}
+
+export interface EnergyLoadCurve {
+  availableDates: string[];
+  dateFrom: string | null;
+  dateTo: string | null;
+  spanDays: number;
+  stepMinutes: number;
+  points: LoadCurvePoint[];
+  stats: {
+    totalKwh: number;
+    hcKwh: number;
+    hpKwh: number;
+    hcSharePct: number;
+    avgPowerW: number;
+    p10PowerW: number;
+    p95PowerW: number;
+    maxPowerW: number;
+    maxPowerTs: string | null;
+    estimatedEnergyCostCurrent: number;
+  };
+}
+
+export interface MonthlyProfitabilityRow {
+  month: string;
+  days: number;
+  kwh: number;
+  avgDailyKwh: number;
+  hcSharePct: number;
+  weekendSharePct: number;
+  season: 'winter' | 'summer';
+  tempoRedDays: number;
+  tempoWhiteDays: number;
+  tariffPeriodLabel: string;
+  currentCost: number;
+  bestOfferId: number | null;
+  bestOfferName: string | null;
+  bestCost: number;
+  maxSavingsEur: number;
+  byTariff: Array<{
+    tariffId: number;
+    code: string | null;
+    name: string;
+    cost: number;
+    deltaVsCurrent: number;
+    profitable: boolean;
+  }>;
+}
+
+export interface BreakevenIndicator {
+  id: string;
+  label: string;
+  comparison: string;
+  thresholdLabel: string;
+  measuredLabel: string;
+  marginLabel: string;
+  isProfitable: boolean;
+  detail: string;
+}
+
 export interface TariffComparisonItem {
   tariffId: number;
   code: string | null;
@@ -540,11 +647,26 @@ export interface TariffComparisonItem {
   periodSubscriptionCost: number;
   periodEnergyCost: number;
   periodTotalCost: number;
+  savingsVsCurrentPeriod: number;
   annualProjectedCost: number;
   effectivePricePerKwh: number;
   savingsVsCurrentAnnual: number;
   breakdown: Record<string, { kwh: number; cost: number }>;
   notes: string;
+  regime: ContractRegime;
+  regimeLabel: string;
+  revisionRule: string;
+  sensitivityPlus10Eur: number;
+  sensitivityMinus10Eur: number;
+  periodSummary: {
+    profitableMonths: number;
+    losingMonths: number;
+    totalMonths: number;
+    winterDeltaEur: number;
+    summerDeltaEur: number;
+    bestMonth: { month: string; deltaEur: number } | null;
+    worstMonth: { month: string; deltaEur: number } | null;
+  };
 }
 
 export interface EnergyRecommendation {
@@ -560,6 +682,15 @@ export interface EnergyRecommendation {
 export interface EnergyAnalytics {
   hasData: boolean;
   hasLoadCurve: boolean;
+  pricingMode: 'current' | 'historical';
+  dataCoverage: {
+    days: number;
+    monthsCovered: number;
+    hasWinter: boolean;
+    hasSummer: boolean;
+    reliability: 'high' | 'medium' | 'low';
+    note: string;
+  };
   summary: {
     dateFrom: string | null;
     dateTo: string | null;
@@ -593,6 +724,9 @@ export interface EnergyAnalytics {
   tariffs: TariffComparisonItem[];
   bestTariff: TariffComparisonItem | null;
   currentTariff: TariffComparisonItem | null;
+  monthlyProfitability: MonthlyProfitabilityRow[];
+  breakevens: BreakevenIndicator[];
+  tariffHistory: TariffHistoryEntry[];
   optimalHcWindows: Array<{
     range: string;
     label: string;

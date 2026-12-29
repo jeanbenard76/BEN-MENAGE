@@ -1,56 +1,51 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Activity,
-  AlertTriangle,
-  Award,
-  BarChart3,
-  CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
-  Clock,
   ExternalLink,
   FileSpreadsheet,
-  Flame,
-  Gauge,
-  Leaf,
   Link2,
-  Moon,
   Plus,
   RefreshCw,
   Sliders,
-  Sparkles,
   Trash2,
+  TrendingUp,
   Upload,
   X,
-  Zap,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { EnergyAnalytics, EnergyApiConfig, EnergyTariff, ToastAction } from '../types';
+import type {
+  EnergyAnalytics,
+  EnergyApiConfig,
+  EnergyLoadCurve,
+  EnergyTariff,
+  LoadCurvePoint,
+  TariffHistoryEntry,
+  ToastAction,
+} from '../types';
 
 interface EnergyPageProps {
   onToast: (msg: string, action?: ToastAction) => void;
 }
 
-type EnergySubTab = 'compare' | 'conso' | 'tariffs';
+type EnergySubTab = 'curve' | 'profitability' | 'market' | 'tariffs';
 
 const HC_PRESETS = [
-  { label: '22h00 – 06h00 (classique)', value: '22:00-06:00' },
+  { label: '22h00 – 06h00 (standard)', value: '22:00-06:00' },
   { label: '22h30 – 06h30', value: '22:30-06:30' },
   { label: '23h00 – 07h00', value: '23:00-07:00' },
   { label: '23h30 – 07h30', value: '23:30-07:30' },
-  { label: 'Méridiennes (00h30-06h30 + 12h30-14h30)', value: '00:30-06:30,12:30-14:30' },
+  { label: 'Méridiennes (00h30–06h30 + 12h30–14h30)', value: '00:30-06:30,12:30-14:30' },
 ];
 
 const KVA_OPTIONS = [3, 6, 9, 12];
 
-const DOW_ROWS = [
-  { dow: 1, label: 'Lun' },
-  { dow: 2, label: 'Mar' },
-  { dow: 3, label: 'Mer' },
-  { dow: 4, label: 'Jeu' },
-  { dow: 5, label: 'Ven' },
-  { dow: 6, label: 'Sam' },
-  { dow: 0, label: 'Dim' },
+const MONTH_FR = [
+  'Janv.', 'Févr.', 'Mars', 'Avr.', 'Mai', 'Juin',
+  'Juil.', 'Août', 'Sept.', 'Oct.', 'Nov.', 'Déc.',
 ];
 
 function formatShortFrDate(iso: string | null): string {
@@ -58,6 +53,36 @@ function formatShortFrDate(iso: string | null): string {
   const parts = iso.split('-');
   if (parts.length !== 3) return iso;
   return `${parts[2]}/${parts[1]}/${parts[0].slice(2)}`;
+}
+
+function formatFullFrDate(iso: string | null): string {
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayNames = ['Dim.', 'Lun.', 'Mar.', 'Mer.', 'Jeu.', 'Ven.', 'Sam.'];
+  return `${dayNames[dt.getUTCDay()]} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+}
+
+function formatMonthFr(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m || m < 1 || m > 12) return ym;
+  return `${MONTH_FR[m - 1]} ${y}`;
+}
+
+function formatEur(val: number, decimals = 2): string {
+  return `${val.toLocaleString('fr-FR', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })} €`;
+}
+
+function formatSignedEur(val: number, decimals = 2): string {
+  const sign = val > 0 ? '+' : '';
+  return `${sign}${val.toLocaleString('fr-FR', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })} €`;
 }
 
 function formatSyncTimestamp(iso: string | null | undefined): string {
@@ -72,15 +97,436 @@ function formatSyncTimestamp(iso: string | null | undefined): string {
   });
 }
 
+// ==================== EXPLICIT SVG LOAD CURVE (30-MIN) ====================
+function ExplicitLoadCurveChart({
+  curve,
+  subscribedKva,
+  selectedIdx,
+  onSelectIdx,
+}: {
+  curve: EnergyLoadCurve;
+  subscribedKva: number;
+  selectedIdx: number | null;
+  onSelectIdx: (idx: number | null) => void;
+}) {
+  const pts = curve.points;
+  const W = 820;
+  const H = 250;
+  const padL = 46;
+  const padR = 16;
+  const padT = 16;
+  const padB = 30;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const maxKwData = Math.max(0.5, ...pts.map((p) => p.powerKw));
+  const rawMax = Math.max(maxKwData * 1.12, 1.0);
+  const yStep = rawMax <= 2 ? 0.5 : rawMax <= 5 ? 1 : 2;
+  const yMax = Math.ceil(rawMax / yStep) * yStep;
+  const yTicks: number[] = [];
+  for (let v = 0; v <= yMax + 0.001; v += yStep) yTicks.push(Number(v.toFixed(2)));
+
+  const xOf = (i: number) =>
+    pts.length <= 1 ? padL : padL + (i / (pts.length - 1)) * plotW;
+  const yOf = (kw: number) => padT + plotH - Math.min(1, Math.max(0, kw / yMax)) * plotH;
+
+  // Build HC background bands
+  const hcBands: Array<{ startIdx: number; endIdx: number }> = [];
+  let bandStart: number | null = null;
+  pts.forEach((p, idx) => {
+    if (p.isHc && bandStart === null) bandStart = idx;
+    if (!p.isHc && bandStart !== null) {
+      hcBands.push({ startIdx: bandStart, endIdx: idx });
+      bandStart = null;
+    }
+  });
+  if (bandStart !== null) hcBands.push({ startIdx: bandStart, endIdx: pts.length - 1 });
+
+  const polyPoints = pts.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.powerKw).toFixed(1)}`).join(' ');
+  const areaPath =
+    pts.length > 1
+      ? `M ${xOf(0).toFixed(1)},${(padT + plotH).toFixed(1)} ` +
+        pts.map((p, i) => `L ${xOf(i).toFixed(1)},${yOf(p.powerKw).toFixed(1)}`).join(' ') +
+        ` L ${xOf(pts.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+      : '';
+
+  const p10Kw = curve.stats.p10PowerW / 1000;
+  const peakIdx = pts.reduce(
+    (best, p, i) => (p.powerW > (pts[best]?.powerW ?? -1) ? i : best),
+    0
+  );
+
+  // X-axis ticks
+  const xTicks: Array<{ idx: number; label: string }> = [];
+  if (curve.spanDays === 1) {
+    pts.forEach((p, i) => {
+      if (p.minute === 0 && p.hour % 3 === 0) {
+        xTicks.push({ idx: i, label: `${String(p.hour).padStart(2, '0')}h` });
+      }
+    });
+  } else {
+    let lastDate = '';
+    pts.forEach((p, i) => {
+      if (p.date !== lastDate) {
+        lastDate = p.date;
+        xTicks.push({ idx: i, label: formatShortFrDate(p.date).slice(0, 5) });
+      }
+    });
+  }
+
+  const activePoint: LoadCurvePoint | null =
+    selectedIdx !== null && pts[selectedIdx] ? pts[selectedIdx] : pts[peakIdx] || null;
+  const activeIdx = selectedIdx !== null && pts[selectedIdx] ? selectedIdx : peakIdx;
+
+  return (
+    <div className="space-y-2.5">
+      {/* Precision Readout Bar */}
+      {activePoint && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F7F5F1] border border-[#E6E1D9] text-xs tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[#1F2421]">
+            <span className="font-semibold">
+              {selectedIdx !== null ? 'Point sélectionné' : 'Pic de la période'} :{' '}
+              {formatShortFrDate(activePoint.date)}{' '}
+              {String(activePoint.hour).padStart(2, '0')}h
+              {String(activePoint.minute).padStart(2, '0')}
+            </span>
+            <span className="font-bold text-[#1F5B43]">
+              {activePoint.powerKw.toFixed(2)} kW ({activePoint.powerW} W)
+            </span>
+            <span className="text-[#525B55]">{activePoint.kwh.toFixed(3)} kWh</span>
+            <span className="text-[#525B55]">
+              {activePoint.isHc ? 'HC' : 'HP'}
+              {activePoint.isWeekend ? ' · WE' : ''}
+              {' · '}Tempo{' '}
+              {activePoint.tempoColor === 'RED'
+                ? 'Rouge'
+                : activePoint.tempoColor === 'WHITE'
+                  ? 'Blanc'
+                  : 'Bleu'}
+            </span>
+          </div>
+          <span className="text-[#525B55]">
+            Coût tranche : <strong className="text-[#1F2421]">{formatEur(activePoint.estCostEur)}</strong>
+          </span>
+        </div>
+      )}
+
+      {/* SVG Plot */}
+      <div className="w-full overflow-x-auto">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="w-full min-w-[540px] h-auto select-none"
+          role="img"
+          aria-label="Courbe de charge électrique en kilowatts"
+        >
+          {/* HC shaded bands */}
+          {hcBands.map((b, i) => {
+            const x1 = xOf(b.startIdx);
+            const x2 = xOf(b.endIdx);
+            return (
+              <rect
+                key={i}
+                x={x1}
+                y={padT}
+                width={Math.max(1, x2 - x1)}
+                height={plotH}
+                fill="#EDF4F0"
+              />
+            );
+          })}
+
+          {/* Horizontal Y gridlines & labels */}
+          {yTicks.map((val) => {
+            const y = yOf(val);
+            return (
+              <g key={val}>
+                <line
+                  x1={padL}
+                  x2={W - padR}
+                  y1={y}
+                  y2={y}
+                  stroke={val === 0 ? '#CFC9BF' : '#EDE9E2'}
+                  strokeWidth={1}
+                />
+                <text
+                  x={padL - 8}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  fontSize="10"
+                  fill="#6B746E"
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                >
+                  {val.toFixed(1)} kW
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Base load P10 dashed line */}
+          {p10Kw > 0.02 && p10Kw < yMax && (
+            <g>
+              <line
+                x1={padL}
+                x2={W - padR}
+                y1={yOf(p10Kw)}
+                y2={yOf(p10Kw)}
+                stroke="#335C81"
+                strokeDasharray="4 4"
+                strokeWidth={1}
+                opacity={0.7}
+              />
+              <text
+                x={W - padR - 2}
+                y={yOf(p10Kw) - 4}
+                textAnchor="end"
+                fontSize="9"
+                fill="#335C81"
+              >
+                Talon P10 ({curve.stats.p10PowerW} W)
+              </text>
+            </g>
+          )}
+
+          {/* Subscribed power line if visible within chart scale */}
+          {subscribedKva > 0 && subscribedKva <= yMax && (
+            <g>
+              <line
+                x1={padL}
+                x2={W - padR}
+                y1={yOf(subscribedKva)}
+                y2={yOf(subscribedKva)}
+                stroke="#B23A3A"
+                strokeDasharray="5 3"
+                strokeWidth={1}
+                opacity={0.7}
+              />
+              <text
+                x={W - padR - 2}
+                y={yOf(subscribedKva) + 11}
+                textAnchor="end"
+                fontSize="9"
+                fill="#B23A3A"
+              >
+                Palier {subscribedKva} kVA
+              </text>
+            </g>
+          )}
+
+          {/* Area fill & crisp load curve */}
+          {areaPath && <path d={areaPath} fill="rgba(31, 91, 67, 0.10)" />}
+          {pts.length > 1 && (
+            <polyline
+              points={polyPoints}
+              fill="none"
+              stroke="#1F5B43"
+              strokeWidth={curve.spanDays === 7 ? 1.4 : 2}
+              strokeLinejoin="round"
+            />
+          )}
+
+          {/* Selected vertical hairline & marker */}
+          {activePoint && (
+            <g>
+              <line
+                x1={xOf(activeIdx)}
+                x2={xOf(activeIdx)}
+                y1={padT}
+                y2={padT + plotH}
+                stroke="#181C19"
+                strokeWidth={1}
+                strokeDasharray="2 2"
+                opacity={0.45}
+              />
+              <circle
+                cx={xOf(activeIdx)}
+                cy={yOf(activePoint.powerKw)}
+                r={4}
+                fill="#1F5B43"
+                stroke="#FFFFFF"
+                strokeWidth={1.5}
+              />
+            </g>
+          )}
+
+          {/* X-axis ticks */}
+          {xTicks.map((tk) => (
+            <g key={`${tk.idx}-${tk.label}`}>
+              <line
+                x1={xOf(tk.idx)}
+                x2={xOf(tk.idx)}
+                y1={padT + plotH}
+                y2={padT + plotH + 4}
+                stroke="#B8B1A6"
+              />
+              <text
+                x={xOf(tk.idx)}
+                y={H - 8}
+                textAnchor="middle"
+                fontSize="10"
+                fill="#5D6660"
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              >
+                {tk.label}
+              </text>
+            </g>
+          ))}
+
+          {/* Interactive hit targets */}
+          {pts.map((_, i) => {
+            const stepW = pts.length > 1 ? plotW / (pts.length - 1) : plotW;
+            const x = Math.max(padL, xOf(i) - stepW / 2);
+            return (
+              <rect
+                key={i}
+                x={x}
+                y={padT}
+                width={Math.max(2, stepW)}
+                height={plotH}
+                fill="transparent"
+                className="cursor-crosshair"
+                onMouseEnter={() => onSelectIdx(i)}
+                onClick={() => onSelectIdx(selectedIdx === i ? null : i)}
+              />
+            );
+          })}
+        </svg>
+      </div>
+
+      {/* Subtle legend */}
+      <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#5D6660]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-3 h-0.5 bg-[#1F5B43] inline-block" /> Puissance moyenne 30 min (kW)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-3 h-2.5 bg-[#EDF4F0] border border-[#CFE0D6] inline-block" /> Tranches Heures Creuses
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-3 border-t border-dashed border-[#335C81] inline-block" /> Talon P10
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// ==================== HISTORICAL TARIFF EVOLUTION SVG CHART ====================
+function TariffHistoryChart({ history }: { history: TariffHistoryEntry[] }) {
+  if (history.length < 2) return null;
+  const W = 740;
+  const H = 220;
+  const padL = 54;
+  const padR = 20;
+  const padT = 18;
+  const padB = 30;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const series = [
+    { key: 'baseKwh' as const, label: 'TRV Base', color: '#181C19', dash: '' },
+    { key: 'zenOnlineBase' as const, label: 'Zen Online Base', color: '#1F5B43', dash: '' },
+    { key: 'zenFixeBase' as const, label: 'Zen Fixe Base', color: '#B23A3A', dash: '5 3' },
+    { key: 'hcKwh' as const, label: 'TRV HC', color: '#335C81', dash: '' },
+    { key: 'tempoBlueHp' as const, label: 'Tempo Bleu HP', color: '#6E7F91', dash: '3 3' },
+  ];
+
+  const yMin = 0.12;
+  const yMax = 0.27;
+  const yTicks = [0.12, 0.15, 0.18, 0.21, 0.24, 0.27];
+  const xOf = (i: number) => padL + (i / (history.length - 1)) * plotW;
+  const yOf = (val: number) => padT + plotH - ((val - yMin) / (yMax - yMin)) * plotH;
+
+  return (
+    <div className="space-y-3">
+      <div className="w-full overflow-x-auto">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[500px] h-auto">
+          {yTicks.map((v) => (
+            <g key={v}>
+              <line x1={padL} x2={W - padR} y1={yOf(v)} y2={yOf(v)} stroke="#EDE9E2" strokeWidth={1} />
+              <text
+                x={padL - 8}
+                y={yOf(v) + 3.5}
+                textAnchor="end"
+                fontSize="10"
+                fill="#6B746E"
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              >
+                {v.toFixed(2)} €
+              </text>
+            </g>
+          ))}
+
+          {history.map((h, i) => (
+            <g key={h.id}>
+              <line x1={xOf(i)} x2={xOf(i)} y1={padT} y2={padT + plotH} stroke="#F3F0EA" />
+              <text
+                x={xOf(i)}
+                y={H - 8}
+                textAnchor="middle"
+                fontSize="10"
+                fill="#4E5751"
+                fontWeight="600"
+              >
+                {h.label}
+              </text>
+            </g>
+          ))}
+
+          {series.map((s) => (
+            <g key={s.key}>
+              <polyline
+                points={history.map((h, i) => `${xOf(i).toFixed(1)},${yOf(h[s.key]).toFixed(1)}`).join(' ')}
+                fill="none"
+                stroke={s.color}
+                strokeWidth={2}
+                strokeDasharray={s.dash || undefined}
+              />
+              {history.map((h, i) => (
+                <circle
+                  key={h.id}
+                  cx={xOf(i)}
+                  cy={yOf(h[s.key])}
+                  r={3}
+                  fill={s.color}
+                  stroke="#FFFFFF"
+                  strokeWidth={1}
+                />
+              ))}
+            </g>
+          ))}
+        </svg>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[#4E5751]">
+        {series.map((s) => (
+          <span key={s.key} className="inline-flex items-center gap-1.5">
+            <span
+              className="w-4 border-t-2 inline-block"
+              style={{ borderColor: s.color, borderStyle: s.dash ? 'dashed' : 'solid' }}
+            />
+            {s.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ==================== MAIN PAGE ====================
 export function EnergyPage({ onToast }: EnergyPageProps) {
-  const [subTab, setSubTab] = useState<EnergySubTab>('compare');
+  const [subTab, setSubTab] = useState<EnergySubTab>('curve');
   const [analytics, setAnalytics] = useState<EnergyAnalytics | null>(null);
+  const [loadCurve, setLoadCurve] = useState<EnergyLoadCurve | null>(null);
   const [tariffs, setTariffs] = useState<EnergyTariff[]>([]);
   const [apiConfig, setApiConfig] = useState<EnergyApiConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  // Simulator parameters
+  // Explicit load curve controls
+  const [curveDate, setCurveDate] = useState<string>('');
+  const [curveSpan, setCurveSpan] = useState<1 | 7>(1);
+  const [selectedCurveIdx, setSelectedCurveIdx] = useState<number | null>(null);
+
+  // Analytical parameters
+  const [pricingMode, setPricingMode] = useState<'current' | 'historical'>('current');
   const [hcRanges, setHcRanges] = useState('22:00-06:00');
   const [powerKva, setPowerKva] = useState<number>(6);
   const [bonusDay, setBonusDay] = useState<number>(3);
@@ -89,27 +535,24 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
 
-  // Linky auto-sync form state (Conso API / MyElectricalData)
+  // Profitability focus offer (for month-by-month comparison vs current contract)
+  const [compareOfferId, setCompareOfferId] = useState<number | null>(null);
+  const [expandedOfferIds, setExpandedOfferIds] = useState<Record<number, boolean>>({});
+  const [showAllOffers, setShowAllOffers] = useState(false);
+
+  // Drawers
+  const [showDataPanel, setShowDataPanel] = useState(false);
   const [drawerMode, setDrawerMode] = useState<'linky' | 'csv'>('linky');
+  const [showSimulator, setShowSimulator] = useState(false);
+
+  // Linky auto-sync form
   const [apiProvider, setApiProvider] = useState<'conso_api' | 'myelectricaldata'>('conso_api');
   const [apiPrm, setApiPrm] = useState('');
   const [apiToken, setApiToken] = useState('');
   const [apiDays, setApiDays] = useState<number>(90);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
   const [syncingLinky, setSyncingLinky] = useState(false);
-
-  // Clean progressive disclosure toggles
-  const [showImportPanel, setShowImportPanel] = useState(false);
-  const [showSimulator, setShowSimulator] = useState(false);
-  const [showAllOffers, setShowAllOffers] = useState(false);
-  const [expandedOfferIds, setExpandedOfferIds] = useState<Record<number, boolean>>({});
-  const [showAdvancedConso, setShowAdvancedConso] = useState(false);
   const [syncingTempo, setSyncingTempo] = useState(false);
-
-  // Touch-friendly tap-to-inspect states for charts
-  const [selectedHour, setSelectedHour] = useState<number | null>(null);
-  const [selectedHeat, setSelectedHeat] = useState<{ dow: number; hour: number } | null>(null);
-  const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
   // Custom tariff form
   const [showAddTariff, setShowAddTariff] = useState(false);
@@ -125,7 +568,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadAnalytics = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     setLoading(true);
     try {
       const [an, tf, cfg] = await Promise.all([
@@ -137,6 +580,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
           redReductionPct,
           powerKva,
           bonusDay,
+          pricingMode,
         }),
         api.getEnergyTariffs(),
         api.getEnergyApiConfig(),
@@ -147,25 +591,59 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
       setApiProvider(cfg.provider || 'conso_api');
       setApiPrm((prev) => prev || cfg.prm || '');
       setAutoSyncEnabled(cfg.autoSync !== false);
+
+      // Default comparison offer for monthly profitability table: best alternative vs current
+      if (an.tariffs.length > 0) {
+        setCompareOfferId((prev) => {
+          if (prev && an.tariffs.some((t) => t.tariffId === prev)) return prev;
+          const bestAlt = an.tariffs.find((t) => !t.isCurrent) || an.tariffs[0];
+          return bestAlt ? bestAlt.tariffId : null;
+        });
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur chargement énergie');
     } finally {
       setLoading(false);
     }
-  }, [dateFrom, dateTo, hcRanges, shiftPct, redReductionPct, powerKva, bonusDay, onToast]);
+  }, [dateFrom, dateTo, hcRanges, shiftPct, redReductionPct, powerKva, bonusDay, pricingMode, onToast]);
+
+  const loadExplicitCurve = useCallback(async () => {
+    try {
+      const res = await api.getEnergyLoadCurve({
+        date: curveDate || undefined,
+        span: curveSpan,
+        hcRanges,
+      });
+      setLoadCurve(res);
+      setSelectedCurveIdx(null);
+      if (!curveDate && res.dateTo) {
+        setCurveDate(res.dateTo);
+      }
+    } catch {
+      setLoadCurve(null);
+    }
+  }, [curveDate, curveSpan, hcRanges]);
 
   useEffect(() => {
-    void loadAnalytics();
-  }, [loadAnalytics]);
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (analytics?.hasLoadCurve) {
+      void loadExplicitCurve();
+    } else {
+      setLoadCurve(null);
+    }
+  }, [analytics?.hasLoadCurve, loadExplicitCurve]);
 
   async function handleLinkySync(e?: FormEvent, quickDays?: number) {
     if (e) e.preventDefault();
     const prmClean = (apiPrm || apiConfig?.prm || '').replace(/\s+/g, '');
     const tokenClean = apiToken.trim();
     if (!prmClean || (!tokenClean && !apiConfig?.tokenConfigured)) {
-      onToast('Renseigne ton PRM (14 chiffres) et ton token conso.boris.sh.');
+      onToast('Renseigne ton PRM (14 chiffres) et ton token API.');
       setDrawerMode('linky');
-      setShowImportPanel(true);
+      setShowDataPanel(true);
       return;
     }
     setSyncingLinky(true);
@@ -178,15 +656,15 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
         autoSync: autoSyncEnabled,
       });
       setApiToken('');
-      setShowImportPanel(false);
-      setSubTab('compare');
+      setCurveDate('');
+      setShowDataPanel(false);
       onToast(
-        `Linky synchronisé : ${res.result.loadCurvePoints.toLocaleString('fr-FR')} pts (30 min) · ${res.result.dailyDays} j !`
+        `Synchro terminée : ${res.result.loadCurvePoints.toLocaleString('fr-FR')} points (30 min), ${res.result.dailyDays} jours.`
       );
-      await loadAnalytics();
+      await loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur de synchronisation Linky');
-      await loadAnalytics();
+      await loadAll();
     } finally {
       setSyncingLinky(false);
     }
@@ -196,8 +674,8 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
     setAutoSyncEnabled(next);
     try {
       await api.saveEnergyApiConfig({ autoSync: next });
-      onToast(next ? 'Synchro auto chaque matin (8h) activée.' : 'Synchro auto quotidienne mise en pause.');
-      await loadAnalytics();
+      onToast(next ? 'Synchronisation quotidienne (08h00) activée.' : 'Synchronisation automatique désactivée.');
+      await loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur');
     }
@@ -213,49 +691,32 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
       const s = res.summary;
       onToast(
         s.kind === 'load_curve'
-          ? `CSV importé : ${s.insertedReadings.toLocaleString('fr-FR')} points sur ${s.insertedDays} jours !`
-          : `Données ${s.kind === 'pmax' ? 'Pmax' : 'journalières'} importées (${s.insertedDays} j) !`
+          ? `Importé : ${s.insertedReadings.toLocaleString('fr-FR')} points (${s.insertedDays} j, unité ${s.detectedUnit}).`
+          : `Importé : ${s.insertedDays} jours (${s.kind}).`
       );
-      setShowImportPanel(false);
-      setSubTab('compare');
-      await loadAnalytics();
+      setCurveDate('');
+      setShowDataPanel(false);
+      await loadAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Échec de l’import du fichier CSV');
+      onToast(err instanceof Error ? err.message : 'Échec de l’import CSV');
     } finally {
       setBusy(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   }
 
-  async function handleSeedDemo() {
+  async function handleClearData() {
+    if (!window.confirm('Remettre à zéro toutes les données de consommation enregistrées ?')) return;
     setBusy(true);
     try {
-      const res = await api.seedDemoEnergy();
-      onToast(`Données démo chargées (${res.summary.insertedDays} jours).`);
-      setShowImportPanel(false);
-      setSubTab('compare');
-      await loadAnalytics();
+      await api.clearEnergyData(false);
+      setCurveDate('');
+      setLoadCurve(null);
+      setShowDataPanel(false);
+      onToast('Données de consommation remises à zéro.');
+      await loadAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Erreur génération démo');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleClearData(onlyDemo: boolean) {
-    if (
-      !onlyDemo &&
-      !window.confirm('Effacer définitivement toutes tes données de consommation importées ?')
-    ) {
-      return;
-    }
-    setBusy(true);
-    try {
-      await api.clearEnergyData(onlyDemo);
-      onToast(onlyDemo ? 'Données démo supprimées.' : 'Toutes les données énergie ont été effacées.');
-      await loadAnalytics();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Erreur suppression');
+      onToast(err instanceof Error ? err.message : 'Erreur');
     } finally {
       setBusy(false);
     }
@@ -266,7 +727,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
     try {
       const res = await api.syncTempoCalendar();
       onToast(`Calendrier EDF Tempo mis à jour (${res.result.synced} jours).`);
-      await loadAnalytics();
+      await loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur synchro Tempo');
     } finally {
@@ -277,8 +738,8 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
   async function handleSetCurrentTariff(id: number) {
     try {
       await api.setCurrentEnergyTariff(id);
-      onToast('Contrat actuel mis à jour !');
-      await loadAnalytics();
+      onToast('Contrat de référence mis à jour.');
+      await loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur');
     }
@@ -303,42 +764,51 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
       setTName('');
       setTProvider('');
       setShowAddTariff(false);
-      onToast('Offre personnalisée ajoutée !');
-      await loadAnalytics();
+      onToast('Contrat ajouté.');
+      await loadAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Erreur création tarif');
+      onToast(err instanceof Error ? err.message : 'Erreur création contrat');
     }
   }
 
   async function handleDeleteTariff(id: number) {
     try {
       await api.deleteEnergyTariff(id);
-      onToast('Offre supprimée.');
-      await loadAnalytics();
+      onToast('Contrat supprimé.');
+      await loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur');
     }
   }
 
-  const maxHourlyW = Math.max(1, ...(analytics?.hourlyProfile.map((h) => h.avgPowerW) || [1]));
-  const maxHeatW = Math.max(1, ...(analytics?.heatmap.map((c) => c.avgPowerW) || [1]));
-  const maxDailyKwh = Math.max(1, ...(analytics?.dailySeries.map((d) => d.kwh) || [1]));
+  function stepCurveDate(delta: number) {
+    const dates = loadCurve?.availableDates || [];
+    if (dates.length === 0) return;
+    const idx = dates.indexOf(curveDate || loadCurve?.dateTo || '');
+    const cur = idx >= 0 ? idx : dates.length - 1;
+    const nextIdx = Math.min(dates.length - 1, Math.max(0, cur + delta));
+    setCurveDate(dates[nextIdx]);
+  }
 
   const hasData = Boolean(analytics?.hasData);
   const linkyConnected = Boolean(apiConfig?.tokenConfigured && apiConfig?.prm);
-  const simModified =
-    shiftPct > 0 || redReductionPct > 0 || Boolean(dateFrom) || Boolean(dateTo) || powerKva !== 6;
-
-  // Build visible offers list: Top 5 + always keep current contract visible
   const rankedOffers = analytics?.tariffs || [];
   const visibleOffers = showAllOffers
     ? rankedOffers
-    : rankedOffers.filter((t, idx) => idx < 5 || t.isCurrent);
-  const hiddenOffersCount = Math.max(0, rankedOffers.length - visibleOffers.length);
+    : rankedOffers.filter((t, idx) => idx < 6 || t.isCurrent);
+
+  const selectedCompareOffer = useMemo(
+    () => rankedOffers.find((t) => t.tariffId === compareOfferId) || rankedOffers.find((t) => !t.isCurrent) || rankedOffers[0] || null,
+    [rankedOffers, compareOfferId]
+  );
+
+  const maxDailyKwh = Math.max(1, ...(analytics?.dailySeries.map((d) => d.kwh) || [1]));
+  const maxHourlyW = Math.max(1, ...(analytics?.hourlyProfile.map((h) => h.avgPowerW) || [1]));
+  const simModified =
+    shiftPct > 0 || redReductionPct > 0 || Boolean(dateFrom) || Boolean(dateTo) || powerKva !== 6;
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* Hidden global file input — 1-click CSV upload from anywhere on the page */}
       <input
         ref={fileInputRef}
         type="file"
@@ -347,94 +817,74 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
         className="hidden"
       />
 
-      {/* Compact Header */}
-      <div className="flex items-center justify-between gap-2.5">
+      {/* Sober Header */}
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="hidden lg:flex font-serif-display text-3xl font-bold text-[#1F2421] items-center gap-2.5">
-            <Zap className="w-7 h-7 text-[#D4942A]" />
+          <h1 className="hidden lg:block font-serif-display text-2xl sm:text-3xl font-bold text-[#181C19]">
             Suivi Énergie
           </h1>
-          <p className="text-xs sm:text-sm text-[#5D6660] lg:mt-0.5 truncate">
+          <p className="text-xs sm:text-sm text-[#525B55] lg:mt-0.5 truncate tabular-nums">
             {hasData && analytics
-              ? `${linkyConnected && autoSyncEnabled ? 'Linky auto (8h) · ' : ''}${analytics.summary.totalDays} j (${formatShortFrDate(analytics.summary.dateFrom)} → ${formatShortFrDate(analytics.summary.dateTo)})`
-              : 'Connecte Linky (synchro auto chaque matin) ou importe un CSV'}
+              ? `${analytics.summary.totalDays} j (${formatShortFrDate(analytics.summary.dateFrom)} – ${formatShortFrDate(analytics.summary.dateTo)}) · ${analytics.summary.totalKwh.toLocaleString('fr-FR')} kWh${linkyConnected && autoSyncEnabled ? ' · Synchro auto 08h00' : ''}`
+              : 'Aucune donnée enregistrée — connectez Linky ou importez un export Enedis'}
           </p>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setShowImportPanel((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
-              showImportPanel
-                ? 'bg-[#EEF5F1] border-[#3D7A5E] text-[#24533E]'
-                : 'bg-white border-[#EAE4DC] text-[#3F4842] hover:border-[#3D7A5E]'
+            onClick={() => setShowDataPanel((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+              showDataPanel
+                ? 'bg-[#181C19] border-[#181C19] text-white'
+                : 'bg-white border-[#DDD7CE] text-[#2E3530] hover:border-[#1F5B43]'
             }`}
-            title="Connexion Linky auto, import CSV et gestion des données"
           >
-            <Link2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-            <span className="hidden sm:inline">{linkyConnected ? 'Linky & CSV' : 'CSV / Options'}</span>
+            <Link2 className="w-3.5 h-3.5" />
+            <span>Données &amp; Linky</span>
           </button>
 
-          {linkyConnected ? (
+          {linkyConnected && (
             <button
               type="button"
               disabled={syncingLinky}
               onClick={() => void handleLinkySync(undefined, 14)}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1F5B43] hover:bg-[#174634] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`w-4 h-4 ${syncingLinky ? 'animate-spin' : ''}`} />
-              <span>{syncingLinky ? 'Synchro…' : 'Synchroniser'}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerMode('linky');
-                setShowImportPanel(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer"
-            >
-              <Zap className="w-4 h-4" />
-              <span>Connecter Linky</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingLinky ? 'animate-spin' : ''}`} />
+              <span>{syncingLinky ? 'Synchro…' : 'Actualiser'}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Collapsible Linky Auto-Sync & CSV Drawer */}
-      {showImportPanel && (
-        <div className="bg-white rounded-2xl border border-[#C6DFD1] p-4 sm:p-5 space-y-4 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex p-1 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC]">
+      {/* Collapsible Data & Linky Connection Drawer */}
+      {showDataPanel && (
+        <div className="bg-white rounded-xl border border-[#DDD7CE] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFEBE4]">
+            <div className="inline-flex p-0.5 rounded-lg bg-[#F5F2EC] border border-[#E5E0D8]">
               <button
                 type="button"
                 onClick={() => setDrawerMode('linky')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  drawerMode === 'linky'
-                    ? 'bg-[#1F2421] text-white'
-                    : 'text-[#5D6660] hover:text-[#1F2421]'
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                  drawerMode === 'linky' ? 'bg-white text-[#181C19] shadow-2xs' : 'text-[#5D6660]'
                 }`}
               >
-                <Zap className="w-3.5 h-3.5" />
-                Synchro auto Linky
+                Connexion Linky (auto)
               </button>
               <button
                 type="button"
                 onClick={() => setDrawerMode('csv')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  drawerMode === 'csv'
-                    ? 'bg-[#1F2421] text-white'
-                    : 'text-[#5D6660] hover:text-[#1F2421]'
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                  drawerMode === 'csv' ? 'bg-white text-[#181C19] shadow-2xs' : 'text-[#5D6660]'
                 }`}
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                CSV &amp; Données
+                CSV / Réinitialisation
               </button>
             </div>
             <button
               type="button"
-              onClick={() => setShowImportPanel(false)}
+              onClick={() => setShowDataPanel(false)}
               aria-label="Fermer"
               className="p-1.5 rounded-lg text-[#6B746E] hover:bg-[#F5F2EC] cursor-pointer"
             >
@@ -444,35 +894,25 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
 
           {drawerMode === 'linky' ? (
             <form onSubmit={(e) => void handleLinkySync(e)} className="space-y-3.5">
-              <div className="p-3.5 rounded-xl bg-[#F5FAF7] border border-[#D4E6DC] text-xs text-[#3C5B4B] space-y-1.5">
-                <div className="font-bold text-[#24533E]">
-                  Connexion automatique au pas 30 min (gratuit, sans SIRET, sans extension Chrome) :
-                </div>
-                <ol className="list-decimal pl-4 space-y-1 leading-relaxed">
-                  <li>
-                    Ouvre{' '}
-                    <a
-                      href="https://conso.boris.sh"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-bold text-[#24533E] underline inline-flex items-center gap-0.5"
-                    >
-                      conso.boris.sh
-                      <ExternalLink className="w-3 h-3" />
-                    </a>{' '}
-                    et clique <strong>Obtenir un token</strong> (consentement officiel via ton compte Enedis).
-                  </li>
-                  <li>
-                    Colle ton <strong>n° PRM (14 chiffres)</strong> et ton <strong>Token</strong> ci-dessous :
-                    Ben’Ménage récupère ton historique 30 min tout de suite, puis se synchronise{' '}
-                    <strong>automatiquement chaque matin dès 8h00</strong>.
-                  </li>
-                </ol>
-              </div>
+              <p className="text-xs text-[#4E5751] leading-relaxed">
+                Générez un token personnel gratuit via{' '}
+                <a
+                  href="https://conso.boris.sh"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-[#1F5B43] underline inline-flex items-center gap-0.5"
+                >
+                  conso.boris.sh
+                  <ExternalLink className="w-3 h-3" />
+                </a>{' '}
+                (consentement OAuth2 Enedis, sans SIRET ni extension Chrome), puis renseignez votre PRM
+                (14 chiffres). La collecte récupère la courbe de charge 30 min, la consommation
+                journalière, la Pmax et les jours Tempo.
+              </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#4C554F] mb-1">
+                  <label className="block text-[11px] font-semibold text-[#4E5751] mb-1">
                     N° PRM / PDL (14 chiffres)
                   </label>
                   <input
@@ -480,44 +920,42 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                     inputMode="numeric"
                     value={apiPrm}
                     onChange={(e) => setApiPrm(e.target.value)}
-                    placeholder="Ex. 21362952201297"
-                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                    placeholder="21362952201297"
+                    className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm tabular-nums"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#4C554F] mb-1">
-                    Token API {apiConfig?.tokenConfigured ? '(déjà enregistré)' : '*'}
+                  <label className="block text-[11px] font-semibold text-[#4E5751] mb-1">
+                    Token API {apiConfig?.tokenConfigured ? '(enregistré)' : '*'}
                   </label>
                   <input
                     type="password"
                     value={apiToken}
                     onChange={(e) => setApiToken(e.target.value)}
                     placeholder={
-                      apiConfig?.tokenConfigured
-                        ? 'Laisse vide pour conserver'
-                        : 'Colle ton token conso.boris.sh'
+                      apiConfig?.tokenConfigured ? 'Laisser vide pour conserver' : 'Token conso.boris.sh'
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#4C554F] mb-1">
-                    Historique à récupérer
+                  <label className="block text-[11px] font-semibold text-[#4E5751] mb-1">
+                    Profondeur d’import
                   </label>
                   <select
                     value={apiDays}
                     onChange={(e) => setApiDays(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm bg-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm bg-white"
                   >
-                    <option value={14}>14 derniers jours (rapide)</option>
-                    <option value={30}>30 derniers jours (30 min)</option>
-                    <option value={90}>90 derniers jours (30 min)</option>
-                    <option value={365}>1 an (90 j en 30 min + 1 an/j)</option>
+                    <option value={14}>14 jours (rapide)</option>
+                    <option value={30}>30 jours (pas 30 min)</option>
+                    <option value={90}>90 jours (pas 30 min)</option>
+                    <option value={365}>365 jours (90 j en 30 min + 1 an/j)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#4C554F] mb-1">
+                  <label className="block text-[11px] font-semibold text-[#4E5751] mb-1">
                     Passerelle
                   </label>
                   <select
@@ -525,7 +963,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                     onChange={(e) =>
                       setApiProvider(e.target.value as 'conso_api' | 'myelectricaldata')
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm bg-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm bg-white"
                   >
                     <option value="conso_api">Conso API (conso.boris.sh)</option>
                     <option value="myelectricaldata">MyElectricalData</option>
@@ -534,41 +972,35 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-[#2E3530] cursor-pointer">
+                <label className="inline-flex items-center gap-2 text-xs text-[#2E3530] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={autoSyncEnabled}
                     onChange={(e) => void handleToggleAutoSync(e.target.checked)}
-                    className="w-4 h-4 accent-[#3D7A5E]"
+                    className="w-4 h-4 accent-[#1F5B43]"
                   />
-                  Synchroniser automatiquement chaque matin (08h00)
+                  Synchronisation automatique quotidienne (08h00, rattrapage toutes les 2 h)
                 </label>
 
                 <button
                   type="submit"
                   disabled={syncingLinky}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs font-semibold shadow-sm cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1F5B43] hover:bg-[#174634] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncingLinky ? 'animate-spin' : ''}`} />
-                  {syncingLinky
-                    ? 'Synchronisation en cours…'
-                    : linkyConnected
-                      ? 'Enregistrer & synchroniser'
-                      : 'Connecter & synchroniser'}
+                  {syncingLinky ? 'Synchronisation…' : 'Enregistrer et synchroniser'}
                 </button>
               </div>
 
               {apiConfig?.lastSyncAt && (
                 <div
-                  className={`px-3 py-2 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  className={`px-3 py-2 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 tabular-nums ${
                     apiConfig.lastSyncStatus?.startsWith('error:')
-                      ? 'bg-[#FDECEC] text-[#B93838] border border-[#F8D0D0]'
-                      : 'bg-[#FAF8F5] text-[#4C554F] border border-[#EAE4DC]'
+                      ? 'bg-[#FDF1F1] text-[#A13030] border border-[#F2CCCC]'
+                      : 'bg-[#F7F5F1] text-[#4E5751] border border-[#E6E1D9]'
                   }`}
                 >
-                  <span>
-                    Dernière synchro : <strong>{formatSyncTimestamp(apiConfig.lastSyncAt)}</strong>
-                  </span>
+                  <span>Dernière synchro : {formatSyncTimestamp(apiConfig.lastSyncAt)}</span>
                   <span>
                     {apiConfig.lastSyncStatus?.startsWith('error:')
                       ? apiConfig.lastSyncStatus.replace(/^error:\s*/i, '')
@@ -578,138 +1010,111 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
               )}
             </form>
           ) : (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC]">
-              <div className="space-y-2">
-                <p className="text-xs text-[#5D6660]">
-                  Tu peux aussi importer manuellement un fichier CSV Enedis (courbe 30 min, conso
-                  journalière ou Pmax) ou actualiser le calendrier EDF Tempo.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Importer un CSV
-                  </button>
-                  <button
-                    type="button"
-                    disabled={syncingTempo}
-                    onClick={() => void handleSyncTempo()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#DDD6CC] hover:border-[#3D7A5E] text-xs font-semibold text-[#3F4842] cursor-pointer disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${syncingTempo ? 'animate-spin' : ''}`} />
-                    Jours Tempo EDF
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleSeedDemo()}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-[#DDD6CC] text-xs font-semibold text-[#8E5B0E] cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Démo 90 j
-                  </button>
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1F5B43] hover:bg-[#174634] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Importer un fichier CSV / JSON
+                </button>
+                <button
+                  type="button"
+                  disabled={syncingTempo}
+                  onClick={() => void handleSyncTempo()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-[#D8D2C8] hover:border-[#1F5B43] text-xs font-semibold text-[#2E3530] cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingTempo ? 'animate-spin' : ''}`} />
+                  Actualiser calendrier Tempo
+                </button>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleClearData(true)}
-                  className="text-xs text-[#6B746E] hover:underline cursor-pointer"
-                >
-                  Retirer démo
-                </button>
-                <span className="text-[#D4CCC1]">·</span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleClearData(false)}
-                  className="text-xs font-semibold text-[#B93838] hover:underline cursor-pointer"
-                >
-                  Tout effacer
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={busy || !hasData}
+                onClick={() => void handleClearData()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#ECCACA] bg-[#FDF5F5] text-[#A13030] hover:bg-[#FAEAEA] text-xs font-semibold cursor-pointer disabled:opacity-40"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Remettre à zéro les consommations
+              </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Clean 3-tab navigation (only when data exists or on tariffs) */}
-      {(hasData || subTab === 'tariffs') && (
-        <div className="inline-flex p-1 rounded-xl bg-white border border-[#EAE4DC] shadow-[0_1px_2px_rgba(31,36,33,0.03)] max-w-full overflow-x-auto no-scrollbar">
-          {(
-            [
-              { id: 'compare' as const, label: 'Comparateur', icon: Award },
-              { id: 'conso' as const, label: 'Ma conso', icon: BarChart3 },
-              { id: 'tariffs' as const, label: `Mes offres (${tariffs.length})`, icon: Sliders },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = subTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSubTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold shrink-0 transition cursor-pointer ${
-                  active ? 'bg-[#1F2421] text-white' : 'text-[#5D6660] hover:text-[#1F2421]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {/* Navigation Tabs */}
+      <div className="flex items-center gap-1 border-b border-[#E5E0D8] overflow-x-auto no-scrollbar">
+        {(
+          [
+            { id: 'curve' as const, label: 'Courbe de charge', icon: Activity, needData: true },
+            { id: 'profitability' as const, label: 'Rentabilité & Périodes', icon: Sliders, needData: true },
+            { id: 'market' as const, label: 'Évolutions & Marché', icon: TrendingUp, needData: false },
+            { id: 'tariffs' as const, label: `Contrats (${tariffs.length})`, icon: FileSpreadsheet, needData: false },
+          ] as const
+        ).map((t) => {
+          if (t.needData && !hasData && subTab !== t.id) return null;
+          const Icon = t.icon;
+          const active = subTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold border-b-2 -mb-px shrink-0 transition cursor-pointer ${
+                active
+                  ? 'border-[#181C19] text-[#181C19]'
+                  : 'border-transparent text-[#656E68] hover:text-[#181C19]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
 
-      {/* Loading state */}
+      {/* Loading */}
       {loading && !analytics && (
-        <div className="py-16 flex flex-col items-center justify-center text-[#6B746E] gap-2">
-          <div className="w-7 h-7 rounded-lg border-2 border-[#3D7A5E] border-t-transparent animate-spin" />
-          <span className="text-xs">Analyse de ta consommation…</span>
+        <div className="py-16 flex items-center justify-center text-xs text-[#656E68] gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin" />
+          Chargement des données…
         </div>
       )}
 
-      {/* Empty State: Simple 2-step Linky Auto-Sync Onboarding */}
-      {!loading && analytics && !hasData && subTab !== 'tariffs' && (
-        <div className="bg-white rounded-2xl border border-[#EAE4DC] p-5 sm:p-7 max-w-2xl mx-auto space-y-5">
-          <div className="text-center space-y-1.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#FFF5E2] text-[#D4942A] flex items-center justify-center mx-auto">
-              <Zap className="w-6 h-6" />
-            </div>
-            <h2 className="font-serif-display text-xl sm:text-2xl font-bold text-[#1F2421]">
-              Connecte ton Linky en 30 secondes
+      {/* Empty State (zero data): Clean direct Linky connection */}
+      {!loading && analytics && !hasData && (subTab === 'curve' || subTab === 'profitability') && (
+        <div className="bg-white rounded-xl border border-[#E4DFD7] p-5 sm:p-7 max-w-2xl space-y-5">
+          <div className="space-y-1">
+            <h2 className="font-serif-display text-lg sm:text-xl font-bold text-[#181C19]">
+              Aucune donnée de consommation enregistrée
             </h2>
-            <p className="text-xs sm:text-sm text-[#5D6660] max-w-md mx-auto">
-              Ben’Ménage récupère ta courbe <strong>30 min</strong> immédiatement puis se met à jour{' '}
-              <strong>automatiquement chaque matin</strong>.
+            <p className="text-xs sm:text-sm text-[#525B55]">
+              Connectez votre compteur Linky via Conso API pour rapatrier la courbe de charge au pas
+              30 min et activer la synchronisation automatique quotidienne, ou importez un fichier CSV.
             </p>
           </div>
 
-          <form onSubmit={(e) => void handleLinkySync(e)} className="space-y-4">
-            <div className="p-3.5 rounded-xl bg-[#F5FAF7] border border-[#CFE4D8] text-xs text-[#3C5B4B] space-y-1">
+          <form onSubmit={(e) => void handleLinkySync(e)} className="space-y-3.5">
+            <div className="p-3.5 rounded-lg bg-[#F7F5F1] border border-[#E6E1D9] text-xs text-[#3D4540] space-y-1">
               <div>
-                <strong>1.</strong> Ouvre{' '}
+                <strong>1.</strong> Récupérez votre token personnel gratuit sur{' '}
                 <a
                   href="https://conso.boris.sh"
                   target="_blank"
                   rel="noreferrer"
-                  className="font-bold text-[#24533E] underline inline-flex items-center gap-0.5"
+                  className="font-semibold text-[#1F5B43] underline inline-flex items-center gap-0.5"
                 >
                   conso.boris.sh
                   <ExternalLink className="w-3 h-3" />
                 </a>{' '}
-                → clique <strong>Obtenir un token</strong> (gratuit, officiel via ton compte Enedis).
+                (consentement officiel Enedis).
               </div>
               <div>
-                <strong>2.</strong> Colle ton <strong>PRM (14 chiffres)</strong> et ton{' '}
-                <strong>Token</strong> ci-dessous :
+                <strong>2.</strong> Renseignez le n° PRM (14 chiffres) du compteur souhaité et le token :
               </div>
             </div>
 
@@ -720,7 +1125,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                 value={apiPrm}
                 onChange={(e) => setApiPrm(e.target.value)}
                 placeholder="N° PRM / PDL (14 chiffres)"
-                className="px-3.5 py-2.5 rounded-xl border border-[#DDD6CC] text-sm"
+                className="px-3.5 py-2.5 rounded-lg border border-[#D8D2C8] text-sm tabular-nums"
                 required
               />
               <input
@@ -728,893 +1133,1032 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                 value={apiToken}
                 onChange={(e) => setApiToken(e.target.value)}
                 placeholder="Token conso.boris.sh"
-                className="px-3.5 py-2.5 rounded-xl border border-[#DDD6CC] text-sm"
+                className="px-3.5 py-2.5 rounded-lg border border-[#D8D2C8] text-sm"
                 required={!apiConfig?.tokenConfigured}
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={syncingLinky}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold shadow-sm cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${syncingLinky ? 'animate-spin' : ''}`} />
-              {syncingLinky
-                ? 'Récupération de ta courbe 30 min…'
-                : 'Connecter & synchroniser (synchro auto chaque matin)'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={syncingLinky}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1F5B43] hover:bg-[#174634] text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncingLinky ? 'animate-spin' : ''}`} />
+                {syncingLinky ? 'Synchronisation…' : 'Connecter et importer (90 j)'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-[#D8D2C8] hover:border-[#181C19] text-xs sm:text-sm font-semibold text-[#2E3530] cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                Importer un CSV
+              </button>
+            </div>
           </form>
-
-          <div className="pt-3 border-t border-[#F1ECE5] flex flex-wrap items-center justify-center gap-4 text-xs">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 font-semibold text-[#3F4842] hover:text-[#3D7A5E] cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Ou importer un fichier CSV
-            </button>
-            <span className="text-[#D4CCC1]">·</span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleSeedDemo()}
-              className="inline-flex items-center gap-1.5 font-semibold text-[#8E5B0E] hover:underline cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Tester avec des données démo
-            </button>
-          </div>
         </div>
       )}
 
-      {/* ==================== TAB 1: COMPARATEUR ==================== */}
-      {subTab === 'compare' && analytics && hasData && (
+      {/* ==================== TAB 1: COURBE DE CHARGE EXPLICITE ==================== */}
+      {subTab === 'curve' && analytics && hasData && (
         <div className="space-y-4">
-          {/* 1. Single Focal Hero Verdict Card */}
-          {analytics.bestTariff && (
-            <div className="bg-gradient-to-br from-[#EEF5F1] via-white to-[#FAF8F5] rounded-2xl border border-[#BFE0CD] p-4 sm:p-5 shadow-xs space-y-3.5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#2E5F48]">
-                    <Award className="w-3.5 h-3.5" />
-                    Meilleure offre pour ta consommation
-                  </div>
-                  <h2 className="font-serif-display text-xl sm:text-2xl font-bold text-[#1F2421] leading-snug">
-                    {analytics.bestTariff.name}
-                  </h2>
-                  <p className="text-xs text-[#5D6660]">
-                    {analytics.bestTariff.provider} · {powerKva} kVA ·{' '}
-                    {analytics.bestTariff.effectivePricePerKwh.toFixed(3)} €/kWh tout compris
-                  </p>
-                </div>
-
-                <div className="flex sm:flex-col items-baseline sm:items-end justify-between gap-1 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#DCECE3]">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="font-serif-display text-2xl sm:text-3xl font-bold text-[#1F2421]">
-                      {analytics.bestTariff.annualProjectedCost} €
-                    </span>
-                    <span className="text-xs font-medium text-[#6B746E]">/an</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-[#5D6660]">
-                      ~{Math.round(analytics.bestTariff.annualProjectedCost / 12)} €/mois
-                    </span>
-                    {analytics.bestTariff.savingsVsCurrentAnnual > 0 && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#3D7A5E] text-white text-xs font-bold">
-                        -{analytics.bestTariff.savingsVsCurrentAnnual} €/an
-                      </span>
-                    )}
-                  </div>
-                </div>
+          {/* Explicit 30-min Load Curve Card */}
+          <div className="bg-white rounded-xl border border-[#E4DFD7] p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-serif-display text-base sm:text-lg font-bold text-[#181C19]">
+                  Courbe de charge explicite (pas {loadCurve?.stepMinutes || 30} min)
+                </h2>
+                <p className="text-xs text-[#5D6660] tabular-nums">
+                  {loadCurve?.dateFrom && loadCurve?.dateTo
+                    ? curveSpan === 1
+                      ? formatFullFrDate(loadCurve.dateTo)
+                      : `Du ${formatShortFrDate(loadCurve.dateFrom)} au ${formatShortFrDate(loadCurve.dateTo)} (${loadCurve.points.length} mesures)`
+                    : 'Importez une courbe 30 min (Linky ou CSV) pour afficher le détail demi-heure par demi-heure.'}
+                </p>
               </div>
 
-              {/* Clean 3-stat mini summary strip */}
-              <div className="pt-3 border-t border-[#DCECE3] grid grid-cols-3 gap-2 text-center sm:text-left">
-                <div>
-                  <div className="text-[10px] sm:text-[11px] text-[#5D6660]">Projection</div>
-                  <div className="text-xs sm:text-sm font-bold text-[#1F2421]">
-                    {analytics.summary.annualProjectedKwh.toLocaleString('fr-FR')} kWh/an
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] sm:text-[11px] text-[#5D6660]">Part HC / WE</div>
-                  <div className="text-xs sm:text-sm font-bold text-[#2E5F48]">
-                    {analytics.summary.hcSharePct}% HC · {analytics.summary.weekendSharePct}% WE
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] sm:text-[11px] text-[#5D6660]">Puissance max</div>
-                  <div className="text-xs sm:text-sm font-bold text-[#1F2421]">
-                    {analytics.powerAnalysis.maxPowerKw.toFixed(1)} kVA{' '}
-                    <span className="text-[11px] font-semibold text-[#3D7A5E]">
-                      ({analytics.powerAnalysis.recommendedKva} kVA)
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 2. Sleek Collapsible Simulator Bar (closed by default to keep page light!) */}
-          <div className="bg-white rounded-2xl border border-[#EAE4DC] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowSimulator((v) => !v)}
-              className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-[#FCFAF7] transition cursor-pointer"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Sliders className="w-4 h-4 text-[#3D7A5E] shrink-0" />
-                <span className="text-xs sm:text-sm font-semibold text-[#1F2421] truncate">
-                  Simuler mes paramètres
-                </span>
-                <span className="text-[11px] text-[#6B746E] hidden sm:inline">
-                  ({powerKva} kVA · {hcRanges}
-                  {shiftPct > 0 ? ` · +${shiftPct}% HC` : ''}
-                  {redReductionPct > 0 ? ` · -${redReductionPct}% Rouges` : ''})
-                </span>
-                {simModified && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-[#EEF5F1] text-[#24533E] text-[10px] font-bold shrink-0">
-                    Modifié
-                  </span>
-                )}
-              </div>
-              {showSimulator ? (
-                <ChevronUp className="w-4 h-4 text-[#6B746E] shrink-0" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-[#6B746E] shrink-0" />
-              )}
-            </button>
-
-            {showSimulator && (
-              <div className="px-4 pb-4 pt-2 border-t border-[#F1ECE5] space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4C554F] mb-1.5">
-                      Puissance compteur (kVA)
-                    </label>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {KVA_OPTIONS.map((kva) => (
-                        <button
-                          key={kva}
-                          type="button"
-                          onClick={() => setPowerKva(kva)}
-                          className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                            powerKva === kva
-                              ? 'bg-[#3D7A5E] text-white border-[#3D7A5E]'
-                              : 'bg-[#FAF8F5] text-[#4C554F] border-[#EAE4DC]'
-                          }`}
-                        >
-                          {kva} kVA
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4C554F] mb-1.5">
-                      Plage Heures Creuses
-                    </label>
-                    <select
-                      value={hcRanges}
-                      onChange={(e) => setHcRanges(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] bg-[#FAF8F5] text-xs font-medium text-[#1F2421]"
+              {loadCurve && loadCurve.availableDates.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex p-0.5 rounded-lg bg-[#F5F2EC] border border-[#E5E0D8] text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setCurveSpan(1)}
+                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                        curveSpan === 1 ? 'bg-white text-[#181C19] shadow-2xs' : 'text-[#5D6660]'
+                      }`}
                     >
-                      {HC_PRESETS.map((p) => (
-                        <option key={p.value} value={p.value}>
-                          {p.label}
+                      Jour
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCurveSpan(7)}
+                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                        curveSpan === 7 ? 'bg-white text-[#181C19] shadow-2xs' : 'text-[#5D6660]'
+                      }`}
+                    >
+                      7 jours
+                    </button>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => stepCurveDate(curveSpan === 7 ? -7 : -1)}
+                      aria-label="Période précédente"
+                      className="p-1.5 rounded-lg border border-[#DDD7CE] hover:bg-[#F5F2EC] text-[#2E3530] cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <select
+                      value={curveDate || loadCurve.dateTo || ''}
+                      onChange={(e) => setCurveDate(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-[#DDD7CE] bg-white text-xs font-semibold text-[#181C19] tabular-nums"
+                    >
+                      {[...loadCurve.availableDates].reverse().map((d) => (
+                        <option key={d} value={d}>
+                          {formatShortFrDate(d)}
                         </option>
                       ))}
                     </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4C554F] mb-1.5">
-                      Jour bonus Zen Week-End Plus
-                    </label>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {[
-                        { dow: 1, label: 'Lundi' },
-                        { dow: 3, label: 'Mercredi' },
-                        { dow: 5, label: 'Vendredi' },
-                      ].map((d) => (
-                        <button
-                          key={d.dow}
-                          type="button"
-                          onClick={() => setBonusDay(d.dow)}
-                          className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                            bonusDay === d.dow
-                              ? 'bg-[#1F2421] text-white border-[#1F2421]'
-                              : 'bg-[#FAF8F5] text-[#4C554F] border-[#EAE4DC]'
-                          }`}
-                        >
-                          {d.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-xs font-semibold text-[#4C554F] mb-1">
-                      <span>Décaler appareils HP → HC</span>
-                      <span className="text-[#3D7A5E] font-bold">+{shiftPct}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={50}
-                      step={5}
-                      value={shiftPct}
-                      onChange={(e) => setShiftPct(Number(e.target.value))}
-                      className="w-full accent-[#3D7A5E] cursor-pointer"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-xs font-semibold text-[#4C554F] mb-1">
-                      <span>Effort jours Rouges / Sobriété</span>
-                      <span className="text-[#B93838] font-bold">-{redReductionPct}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={60}
-                      step={5}
-                      value={redReductionPct}
-                      onChange={(e) => setRedReductionPct(Number(e.target.value))}
-                      className="w-full accent-[#B93838] cursor-pointer"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4C554F] mb-1.5">
-                      Filtrer la période (optionnel)
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="date"
-                        value={dateFrom}
-                        onChange={(e) => setDateFrom(e.target.value)}
-                        className="compact-input flex-1 min-w-0 px-2 py-1.5 rounded-xl border border-[#DDD6CC] bg-[#FAF8F5] text-xs"
-                      />
-                      <span className="text-xs text-[#7A837D]">→</span>
-                      <input
-                        type="date"
-                        value={dateTo}
-                        onChange={(e) => setDateTo(e.target.value)}
-                        className="compact-input flex-1 min-w-0 px-2 py-1.5 rounded-xl border border-[#DDD6CC] bg-[#FAF8F5] text-xs"
-                      />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => stepCurveDate(curveSpan === 7 ? 7 : 1)}
+                      aria-label="Période suivante"
+                      className="p-1.5 rounded-lg border border-[#DDD7CE] hover:bg-[#F5F2EC] text-[#2E3530] cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
-              </div>
-            )}
-          </div>
-
-          {/* 3. Clean Compact Ranked Offers (Top 5 by default, expandable details per row!) */}
-          <div className="bg-white rounded-2xl border border-[#EAE4DC] overflow-hidden">
-            <div className="px-4 sm:px-5 py-3.5 border-b border-[#F1ECE5] flex items-center justify-between gap-2">
-              <h3 className="font-serif-display text-base sm:text-lg font-bold text-[#1F2421]">
-                Classement des offres ({powerKva} kVA)
-              </h3>
-              <span className="text-[11px] text-[#6B746E]">Du moins cher au plus cher</span>
+              )}
             </div>
 
-            <div className="divide-y divide-[#F4F0EA]">
-              {visibleOffers.map((t) => {
-                const rank = rankedOffers.findIndex((x) => x.tariffId === t.tariffId) + 1;
-                const isWinner = rank === 1;
-                const isExpanded = Boolean(expandedOfferIds[t.tariffId]);
-                return (
-                  <div
-                    key={t.tariffId}
-                    className={`px-4 sm:px-5 py-3.5 space-y-2 ${isWinner ? 'bg-[#F5FAF7]/75' : ''}`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <span
-                          className={`w-6 h-6 mt-0.5 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
-                            isWinner
-                              ? 'bg-[#3D7A5E] text-white'
-                              : 'bg-[#F2EDE6] text-[#4C554F]'
-                          }`}
-                        >
-                          {rank}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-sm font-bold text-[#1F2421] leading-snug">
-                              {t.name}
-                            </span>
-                            {t.isCurrent && (
-                              <span className="px-2 py-0.5 rounded-full bg-[#1F2421] text-white text-[10px] font-bold">
-                                Actuel
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-[#6B746E] mt-0.5">
-                            ~{Math.round(t.annualProjectedCost / 12)} €/mois ·{' '}
-                            {t.effectivePricePerKwh.toFixed(3)} €/kWh
-                          </div>
-                        </div>
-                      </div>
+            {loadCurve && loadCurve.points.length > 0 ? (
+              <>
+                <ExplicitLoadCurveChart
+                  curve={loadCurve}
+                  subscribedKva={powerKva}
+                  selectedIdx={selectedCurveIdx}
+                  onSelectIdx={setSelectedCurveIdx}
+                />
 
-                      <div className="text-right shrink-0">
-                        <div className="text-base sm:text-lg font-bold text-[#1F2421]">
-                          {t.annualProjectedCost} €/an
-                        </div>
-                        {!t.isCurrent && (
-                          <div
-                            className={`text-[11px] font-bold ${
-                              t.savingsVsCurrentAnnual > 0
-                                ? 'text-[#2E5F48]'
-                                : t.savingsVsCurrentAnnual < 0
-                                  ? 'text-[#B93838]'
-                                  : 'text-[#7A837D]'
-                            }`}
-                          >
-                            {t.savingsVsCurrentAnnual > 0
-                              ? `-${t.savingsVsCurrentAnnual} €/an`
-                              : t.savingsVsCurrentAnnual < 0
-                                ? `+${Math.abs(t.savingsVsCurrentAnnual)} €/an`
-                                : 'Identique'}
-                          </div>
-                        )}
-                      </div>
+                {/* 5-column quantitative strip for the selected window */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-3 border-t border-[#EFEBE4] tabular-nums">
+                  <div>
+                    <div className="text-[11px] text-[#656E68]">Énergie</div>
+                    <div className="text-sm font-bold text-[#181C19]">{loadCurve.stats.totalKwh} kWh</div>
+                    <div className="text-[11px] text-[#656E68]">
+                      HC {loadCurve.stats.hcKwh} · HP {loadCurve.stats.hpKwh}
                     </div>
-
-                    {/* Subtle 1-row footer: Details toggle + Set as current */}
-                    <div className="flex items-center justify-between gap-2 pl-8">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedOfferIds((prev) => ({
-                            ...prev,
-                            [t.tariffId]: !prev[t.tariffId],
-                          }))
-                        }
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5D6660] hover:text-[#1F2421] cursor-pointer"
-                      >
-                        {isExpanded ? 'Masquer le détail' : 'Voir le détail'}
-                        {isExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-
-                      {!t.isCurrent && (
-                        <button
-                          type="button"
-                          onClick={() => void handleSetCurrentTariff(t.tariffId)}
-                          className="px-2.5 py-1 rounded-lg bg-[#FAF8F5] border border-[#E3DDD3] hover:border-[#3D7A5E] text-[11px] font-semibold text-[#3F4842] cursor-pointer"
-                        >
-                          Définir comme mon contrat
-                        </button>
-                      )}
-                    </div>
-
-                    {isExpanded && (
-                      <div className="ml-8 p-3 rounded-xl bg-[#FAF8F5] border border-[#EFEAE2] space-y-2 text-xs">
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[#4C554F]">
-                          <span>
-                            Abonnement : <strong>{t.subscriptionMonthly.toFixed(2)} €/mois</strong>
-                          </span>
-                          <span>
-                            Coût période ({analytics.summary.totalDays} j) :{' '}
-                            <strong>{t.periodTotalCost.toFixed(2)} €</strong>
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {Object.entries(t.breakdown).map(([label, val]) => (
-                            <span
-                              key={label}
-                              className="px-2 py-0.5 rounded-md bg-white border border-[#EAE4DC] text-[11px] text-[#3F4842]"
-                            >
-                              {label} : {val.kwh} kWh ({val.cost.toFixed(2)} €)
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
-                );
-              })}
-            </div>
-
-            {hiddenOffersCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowAllOffers(true)}
-                className="w-full py-3 border-t border-[#F1ECE5] text-xs font-semibold text-[#3D7A5E] hover:bg-[#FAF8F5] transition cursor-pointer"
-              >
-                Voir les {hiddenOffersCount} autres offres ({rankedOffers.length} au total)
-              </button>
-            )}
-            {showAllOffers && rankedOffers.length > 6 && (
-              <button
-                type="button"
-                onClick={() => setShowAllOffers(false)}
-                className="w-full py-3 border-t border-[#F1ECE5] text-xs font-semibold text-[#6B746E] hover:bg-[#FAF8F5] transition cursor-pointer"
-              >
-                Afficher uniquement le Top 5
-              </button>
-            )}
-          </div>
-
-          {/* 4. Top 3 Concise Actionable Recommendations */}
-          {analytics.recommendations.length > 0 && (
-            <div className="space-y-2.5">
-              <h3 className="font-serif-display text-base font-bold text-[#1F2421]">
-                Conseils pour réduire ta facture
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {analytics.recommendations.slice(0, 4).map((rec) => (
-                  <div
-                    key={rec.id}
-                    className="bg-white rounded-2xl border border-[#EAE4DC] p-4 space-y-1.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        {rec.priority === 'high' ? (
-                          <Sparkles className="w-4 h-4 text-[#3D7A5E] shrink-0" />
-                        ) : rec.priority === 'medium' ? (
-                          <AlertTriangle className="w-4 h-4 text-[#D4942A] shrink-0" />
-                        ) : (
-                          <CheckCircle2 className="w-4 h-4 text-[#3D7A5E] shrink-0" />
-                        )}
-                        <h4 className="text-xs sm:text-sm font-bold text-[#1F2421]">{rec.title}</h4>
-                      </div>
-                      {rec.impactEurYear !== null && rec.impactEurYear > 0 && (
-                        <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#EEF5F1] text-[#24533E] text-[11px] font-bold">
-                          ~{rec.impactEurYear} €/an
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-[#5D6660] leading-relaxed">{rec.action}</p>
+                  <div>
+                    <div className="text-[11px] text-[#656E68]">Part Heures Creuses</div>
+                    <div className="text-sm font-bold text-[#1F5B43]">{loadCurve.stats.hcSharePct} %</div>
+                    <div className="text-[11px] text-[#656E68]">Plage {hcRanges}</div>
                   </div>
-                ))}
+                  <div>
+                    <div className="text-[11px] text-[#656E68]">Puissance moy. / P95</div>
+                    <div className="text-sm font-bold text-[#181C19]">
+                      {(loadCurve.stats.avgPowerW / 1000).toFixed(2)} kW
+                    </div>
+                    <div className="text-[11px] text-[#656E68]">
+                      P95 : {(loadCurve.stats.p95PowerW / 1000).toFixed(2)} kW
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[#656E68]">Pic max (30 min)</div>
+                    <div className="text-sm font-bold text-[#181C19]">
+                      {(loadCurve.stats.maxPowerW / 1000).toFixed(2)} kW
+                    </div>
+                    <div className="text-[11px] text-[#656E68]">
+                      {loadCurve.stats.maxPowerTs
+                        ? `${formatShortFrDate(loadCurve.stats.maxPowerTs.slice(0, 10))} ${loadCurve.stats.maxPowerTs.slice(11, 16)}`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[#656E68]">Coût énergie estimé</div>
+                    <div className="text-sm font-bold text-[#181C19]">
+                      {formatEur(loadCurve.stats.estimatedEnergyCostCurrent)}
+                    </div>
+                    <div className="text-[11px] text-[#656E68]">Hors abonnement</div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="py-8 text-center text-xs text-[#656E68] border border-dashed border-[#DDD7CE] rounded-lg">
+                Seules des données journalières sont présentes sur cette période. Synchronisez via
+                Linky (Conso API) ou importez une courbe de charge 30 min pour afficher le tracé horaire.
+              </div>
+            )}
+          </div>
+
+          {/* Period-wide Key Structural Indicators (4 crisp cards) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
+            <div className="bg-white rounded-xl border border-[#E4DFD7] p-3.5">
+              <div className="text-[11px] text-[#656E68]">Moyenne journalière</div>
+              <div className="mt-1 text-lg font-bold text-[#181C19]">
+                {analytics.summary.avgDailyKwh} kWh/j
+              </div>
+              <div className="text-[11px] text-[#656E68] mt-0.5">
+                Projeté : {analytics.summary.annualProjectedKwh.toLocaleString('fr-FR')} kWh/an
               </div>
             </div>
-          )}
-        </div>
-      )}
-
-      {/* ==================== TAB 2: MA CONSO ==================== */}
-      {subTab === 'conso' && analytics && hasData && (
-        <div className="space-y-4">
-          {/* Compact 2x2 Key Metrics */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-            <div className="bg-white rounded-2xl border border-[#EAE4DC] p-3.5">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-[#6B746E]">
-                <span>Moyenne / jour</span>
-                <Activity className="w-3.5 h-3.5 text-[#3D7A5E]" />
+            <div className="bg-white rounded-xl border border-[#E4DFD7] p-3.5">
+              <div className="text-[11px] text-[#656E68]">Répartition temporelle</div>
+              <div className="mt-1 text-lg font-bold text-[#1F5B43]">
+                {analytics.summary.hcSharePct} % HC
               </div>
-              <div className="mt-1.5 font-serif-display text-xl sm:text-2xl font-bold text-[#1F2421]">
-                {analytics.summary.avgDailyKwh}{' '}
-                <span className="text-xs font-sans font-medium text-[#6B746E]">kWh/j</span>
-              </div>
-              <div className="text-[11px] text-[#7A837D] mt-1 flex items-center gap-1">
-                <Leaf className="w-3 h-3 text-[#3D7A5E]" />~{analytics.summary.co2KgAnnual} kg CO₂/an
+              <div className="text-[11px] text-[#656E68] mt-0.5">
+                Week-end &amp; fériés : {analytics.summary.weekendSharePct} %
               </div>
             </div>
-
-            <div className="bg-white rounded-2xl border border-[#EAE4DC] p-3.5">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-[#6B746E]">
-                <span>Heures Creuses</span>
-                <Clock className="w-3.5 h-3.5 text-[#3D7A5E]" />
-              </div>
-              <div className="mt-1.5 font-serif-display text-xl sm:text-2xl font-bold text-[#2E5F48]">
-                {analytics.summary.hcSharePct} %
-              </div>
-              <div className="text-[11px] text-[#7A837D] mt-1">
-                Week-end : {analytics.summary.weekendSharePct} %
+            <div className="bg-white rounded-xl border border-[#E4DFD7] p-3.5">
+              <div className="text-[11px] text-[#656E68]">Talon de fond (P5 01h–05h)</div>
+              <div className="mt-1 text-lg font-bold text-[#181C19]">{analytics.baseLoad.watts} W</div>
+              <div className="text-[11px] text-[#656E68] mt-0.5">
+                {analytics.baseLoad.annualKwh} kWh/an (~{analytics.baseLoad.annualCostEur} €/an)
               </div>
             </div>
-
-            <div className="bg-white rounded-2xl border border-[#EAE4DC] p-3.5">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-[#6B746E]">
-                <span>Talon nuit</span>
-                <Moon className="w-3.5 h-3.5 text-[#3B6E9C]" />
+            <div className="bg-white rounded-xl border border-[#E4DFD7] p-3.5">
+              <div className="text-[11px] text-[#656E68]">Puissance max (Pmax)</div>
+              <div className="mt-1 text-lg font-bold text-[#181C19]">
+                {analytics.powerAnalysis.maxPowerKw.toFixed(2)} kVA
               </div>
-              <div className="mt-1.5 font-serif-display text-xl sm:text-2xl font-bold text-[#1F2421]">
-                {analytics.baseLoad.watts}{' '}
-                <span className="text-xs font-sans font-medium text-[#6B746E]">W</span>
-              </div>
-              <div className="text-[11px] text-[#7A837D] mt-1">
-                ~{analytics.baseLoad.annualCostEur} €/an en veille
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-[#EAE4DC] p-3.5">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-[#6B746E]">
-                <span>Pic max (Pmax)</span>
-                <Gauge className="w-3.5 h-3.5 text-[#D4942A]" />
-              </div>
-              <div className="mt-1.5 font-serif-display text-xl sm:text-2xl font-bold text-[#1F2421]">
-                {analytics.powerAnalysis.maxPowerKw.toFixed(1)}{' '}
-                <span className="text-xs font-sans font-medium text-[#6B746E]">kVA</span>
-              </div>
-              <div className="text-[11px] text-[#3D7A5E] font-semibold mt-1">
-                Conseillé : {analytics.powerAnalysis.recommendedKva} kVA
+              <div className="text-[11px] text-[#656E68] mt-0.5">
+                Palier adapté : <strong className="text-[#181C19]">{analytics.powerAnalysis.recommendedKva} kVA</strong>
               </div>
             </div>
           </div>
 
-          {/* 24h Hourly Profile (touch-friendly scrollable + tap readout) */}
-          <div className="bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 space-y-3">
+          {/* Daily Evolution (click a day to jump explicit load curve to that exact day!) */}
+          <div className="bg-white rounded-xl border border-[#E4DFD7] p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-serif-display text-base sm:text-lg font-bold text-[#1F2421]">
-                  Quand tu consommes (24h)
-                </h2>
-                <p className="text-xs text-[#6B746E]">Touche une heure pour voir la puissance exacte.</p>
+                <h3 className="font-serif-display text-base font-bold text-[#181C19]">
+                  Consommation quotidienne ({Math.min(60, analytics.dailySeries.length)} derniers jours)
+                </h3>
+                <p className="text-[11px] text-[#656E68]">
+                  Cliquez sur une barre pour afficher la courbe 30 min de cette journée ci-dessus.
+                </p>
               </div>
-              <div className="flex items-center gap-3 text-[11px] font-semibold">
+              <div className="flex items-center gap-3 text-[11px] text-[#5D6660]">
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded bg-[#3D7A5E]" /> HC
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#1F5B43]" /> HC
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded bg-[#D4942A]" /> HP
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#9CA8A1]" /> HP
                 </span>
               </div>
             </div>
 
-            {selectedHour !== null &&
-              (() => {
-                const activeH = analytics.hourlyProfile.find((x) => x.hour === selectedHour);
-                if (!activeH) return null;
-                return (
-                  <div className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] text-xs flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-[#1F2421]">
-                      {String(activeH.hour).padStart(2, '0')}h –{' '}
-                      {String((activeH.hour + 1) % 24).padStart(2, '0')}h ({activeH.isHc ? 'HC' : 'HP'})
-                    </span>
-                    <span className="text-[#3F4842]">
-                      Moy. <strong>{activeH.avgPowerW} W</strong> · Pic{' '}
-                      <strong>{activeH.maxPowerW} W</strong>
-                    </span>
-                  </div>
-                );
-              })()}
-
-            <div className="overflow-x-auto no-scrollbar pb-1">
-              <div className="flex items-end gap-1 h-40 pt-3 min-w-[480px]">
-                {analytics.hourlyProfile.map((h) => {
-                  const pct = Math.max(5, Math.round((h.avgPowerW / maxHourlyW) * 100));
-                  const isSel = selectedHour === h.hour;
-                  return (
-                    <button
-                      key={h.hour}
-                      type="button"
-                      onClick={() => setSelectedHour(isSel ? null : h.hour)}
-                      className="flex-1 flex flex-col items-center gap-1 h-full justify-end group cursor-pointer focus:outline-none"
-                    >
-                      <div
-                        className={`w-full rounded-t-md transition-all ${
-                          h.isHc ? 'bg-[#3D7A5E]' : 'bg-[#D4942A]'
-                        } ${isSel ? 'ring-2 ring-[#1F2421] ring-offset-1' : ''}`}
-                        style={{ height: `${pct}%` }}
-                      />
-                      <span
-                        className={`text-[10px] ${
-                          isSel ? 'font-bold text-[#1F2421]' : 'text-[#6B746E]'
-                        }`}
-                      >
-                        {String(h.hour).padStart(2, '0')}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Daily Evolution (45 last days, touchable) */}
-          <div className="bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-serif-display text-base sm:text-lg font-bold text-[#1F2421]">
-                Consommation par jour
-              </h2>
-              <span className="text-[11px] text-[#7A837D]">Touche un jour · 🔴 = pic</span>
-            </div>
-
-            {selectedDay &&
-              (() => {
-                const d = analytics.dailySeries.find((x) => x.date === selectedDay);
-                if (!d) return null;
-                return (
-                  <div className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] text-xs flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-[#1F2421]">
-                      {formatShortFrDate(d.date)} {d.isAnomaly ? '⚠️ Pic' : ''}
-                    </span>
-                    <span className="text-[#3F4842]">
-                      <strong>{d.kwh} kWh</strong> (HC {d.hcKwh} / HP {d.hpKwh})
-                    </span>
-                  </div>
-                );
-              })()}
-
-            <div className="flex items-end gap-1 h-36 overflow-x-auto no-scrollbar pb-1">
-              {analytics.dailySeries.slice(-45).map((d) => {
-                const totalPct = Math.max(5, Math.round((d.kwh / maxDailyKwh) * 100));
+            <div className="flex items-end gap-1 h-32 overflow-x-auto no-scrollbar pb-1">
+              {analytics.dailySeries.slice(-60).map((d) => {
+                const totalPct = Math.max(4, Math.round((d.kwh / maxDailyKwh) * 100));
                 const hcRatio = d.kwh > 0 ? (d.hcKwh / d.kwh) * 100 : 0;
-                const isSel = selectedDay === d.date;
+                const isSelected = d.date === (curveDate || loadCurve?.dateTo);
                 return (
                   <button
                     key={d.date}
                     type="button"
-                    onClick={() => setSelectedDay(isSel ? null : d.date)}
-                    className="flex-1 min-w-[10px] h-full flex flex-col justify-end items-center gap-1 cursor-pointer focus:outline-none"
+                    title={`${formatShortFrDate(d.date)} : ${d.kwh} kWh (HC ${d.hcKwh} / HP ${d.hpKwh})`}
+                    onClick={() => {
+                      setCurveDate(d.date);
+                      setCurveSpan(1);
+                    }}
+                    className="flex-1 min-w-[8px] h-full flex flex-col justify-end items-center gap-0.5 cursor-pointer focus:outline-none"
                   >
-                    {d.isAnomaly && <span className="w-1.5 h-1.5 rounded-full bg-[#C84B4B]" />}
+                    {d.isAnomaly && <span className="w-1.5 h-1.5 rounded-full bg-[#B23A3A]" />}
                     <div
-                      className={`w-full rounded-t overflow-hidden flex flex-col justify-end bg-[#D4942A] ${
-                        isSel ? 'ring-2 ring-[#1F2421]' : ''
+                      className={`w-full rounded-t-xs overflow-hidden flex flex-col justify-end bg-[#B8C2BC] ${
+                        isSelected ? 'ring-2 ring-[#181C19]' : ''
                       }`}
                       style={{ height: `${totalPct}%` }}
                     >
-                      <div className="w-full bg-[#3D7A5E]" style={{ height: `${hcRatio}%` }} />
+                      <div className="w-full bg-[#1F5B43]" style={{ height: `${hcRatio}%` }} />
                     </div>
                   </button>
                 );
               })}
             </div>
-            <div className="flex justify-between text-[10px] text-[#7A837D]">
-              <span>{formatShortFrDate(analytics.dailySeries.slice(-45)[0]?.date || null)}</span>
-              <span>
-                {formatShortFrDate(
-                  analytics.dailySeries[analytics.dailySeries.length - 1]?.date || null
-                )}
-              </span>
+            <div className="flex justify-between text-[10px] text-[#656E68] tabular-nums">
+              <span>{formatShortFrDate(analytics.dailySeries.slice(-60)[0]?.date || null)}</span>
+              <span>{formatShortFrDate(analytics.dailySeries[analytics.dailySeries.length - 1]?.date || null)}</span>
             </div>
           </div>
 
-          {/* Weekday + Monthly summaries side-by-side */}
+          {/* Hourly Average Profile + Top Peaks & Optimal HC Windows */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 space-y-3">
-              <h3 className="font-serif-display text-base font-bold text-[#1F2421]">
-                Moyenne par jour de semaine
-              </h3>
-              <div className="space-y-2">
-                {analytics.weekdayProfile.map((wp) => {
-                  const maxDow = Math.max(1, ...analytics.weekdayProfile.map((x) => x.avgDailyKwh));
-                  return (
-                    <div key={wp.dow} className="flex items-center gap-2.5 text-xs">
-                      <span className="w-8 font-semibold text-[#4C554F]">{wp.label}</span>
-                      <div className="flex-1 h-2.5 rounded-full bg-[#F1ECE5] overflow-hidden">
+            <div className="bg-white rounded-xl border border-[#E4DFD7] p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif-display text-base font-bold text-[#181C19]">
+                  Profil horaire moyen (24 h)
+                </h3>
+                <span className="text-[11px] text-[#656E68]">Puissance moyenne (W)</span>
+              </div>
+              <div className="overflow-x-auto no-scrollbar">
+                <div className="flex items-end gap-1 h-32 min-w-[400px] pt-2">
+                  {analytics.hourlyProfile.map((h) => {
+                    const pct = Math.max(4, Math.round((h.avgPowerW / maxHourlyW) * 100));
+                    return (
+                      <div
+                        key={h.hour}
+                        title={`${String(h.hour).padStart(2, '0')}h : moy. ${h.avgPowerW} W · pic ${h.maxPowerW} W`}
+                        className="flex-1 flex flex-col items-center gap-1 h-full justify-end"
+                      >
                         <div
-                          className="h-full rounded-full bg-[#3D7A5E]"
-                          style={{ width: `${Math.round((wp.avgDailyKwh / maxDow) * 100)}%` }}
+                          className={`w-full rounded-t-xs ${h.isHc ? 'bg-[#1F5B43]' : 'bg-[#8F9C94]'}`}
+                          style={{ height: `${pct}%` }}
                         />
+                        <span className="text-[9px] text-[#656E68] tabular-nums">
+                          {h.hour % 2 === 0 ? String(h.hour).padStart(2, '0') : ''}
+                        </span>
                       </div>
-                      <span className="w-16 text-right font-bold text-[#1F2421]">
-                        {wp.avgDailyKwh} kWh
-                      </span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-[#EAE4DC] p-4 sm:p-5 space-y-3">
-              <h3 className="font-serif-display text-base font-bold text-[#1F2421]">
-                Synthèse par mois
+            <div className="bg-white rounded-xl border border-[#E4DFD7] p-4 sm:p-5 space-y-3">
+              <h3 className="font-serif-display text-base font-bold text-[#181C19]">
+                Plages HC Enedis &amp; pics notables
               </h3>
-              <div className="divide-y divide-[#F4F0EA] text-xs">
-                {analytics.monthlySeries.map((m) => (
-                  <div key={m.month} className="py-2 flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#1F2421]">{m.month}</span>
-                    <span className="text-[#5D6660]">{m.kwh} kWh</span>
-                    <span className="text-[#3D7A5E] font-medium hidden sm:inline">
-                      {m.hcSharePct}% HC
+              <div className="space-y-2">
+                {analytics.optimalHcWindows.slice(0, 4).map((w, i) => (
+                  <div key={w.range} className="flex items-center justify-between text-xs tabular-nums">
+                    <span className={i === 0 ? 'font-semibold text-[#181C19]' : 'text-[#525B55]'}>
+                      {w.label}
                     </span>
-                    <span className="font-bold text-[#1F2421]">~{m.estimatedCost.toFixed(0)} €</span>
+                    <span className="font-semibold text-[#1F5B43]">{w.hcSharePct} % HC</span>
                   </div>
                 ))}
               </div>
-            </div>
-          </div>
-
-          {/* Collapsible Deep-Dive (Heatmap + Best HC Windows + Top 10 Peaks) */}
-          <div className="bg-white rounded-2xl border border-[#EAE4DC] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowAdvancedConso((v) => !v)}
-              className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between text-left hover:bg-[#FCFAF7] cursor-pointer"
-            >
-              <span className="text-xs sm:text-sm font-bold text-[#1F2421]">
-                Analyse avancée (Heatmap 7×24, meilleures plages HC &amp; pics)
-              </span>
-              {showAdvancedConso ? (
-                <ChevronUp className="w-4 h-4 text-[#6B746E]" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-[#6B746E]" />
-              )}
-            </button>
-
-            {showAdvancedConso && (
-              <div className="px-4 sm:px-5 pb-5 pt-2 border-t border-[#F1ECE5] space-y-5">
-                {analytics.hasLoadCurve && (
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-[#5D6660]">
-                        Carte de chaleur (Jour × Heure)
-                      </h4>
-                      <div className="flex items-center gap-1 text-[10px] text-[#6B746E]">
-                        <span>Faible</span>
-                        <span className="w-3 h-3 rounded bg-[#EEF5F1]" />
-                        <span className="w-3 h-3 rounded bg-[#BCE0CD]" />
-                        <span className="w-3 h-3 rounded bg-[#F5D69B]" />
-                        <span className="w-3 h-3 rounded bg-[#E69B6B]" />
-                        <span className="w-3 h-3 rounded bg-[#C84B4B]" />
-                        <span>Fort</span>
-                      </div>
-                    </div>
-
-                    {selectedHeat &&
-                      (() => {
-                        const dayLabel =
-                          DOW_ROWS.find((d) => d.dow === selectedHeat.dow)?.label || '';
-                        const cell = analytics.heatmap.find(
-                          (c) => c.dow === selectedHeat.dow && c.hour === selectedHeat.hour
-                        );
-                        return (
-                          <div className="px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC] text-xs flex items-center justify-between">
-                            <span className="font-bold text-[#1F2421]">
-                              {dayLabel} · {String(selectedHeat.hour).padStart(2, '0')}h00
-                            </span>
-                            <span className="font-semibold text-[#2E5F48]">
-                              {cell?.avgPowerW || 0} W moy.
-                            </span>
-                          </div>
-                        );
-                      })()}
-
-                    <div className="overflow-x-auto pb-1">
-                      <div className="min-w-[560px] space-y-1">
-                        <div className="grid grid-cols-[36px_repeat(24,1fr)] gap-1 text-[10px] text-[#7A837D] text-center">
-                          <div />
-                          {Array.from({ length: 24 }, (_, h) => (
-                            <div key={h}>{String(h).padStart(2, '0')}</div>
-                          ))}
-                        </div>
-                        {DOW_ROWS.map((row) => (
-                          <div
-                            key={row.dow}
-                            className="grid grid-cols-[36px_repeat(24,1fr)] gap-1 items-center"
-                          >
-                            <div className="text-xs font-semibold text-[#4C554F]">{row.label}</div>
-                            {Array.from({ length: 24 }, (_, h) => {
-                              const cell = analytics.heatmap.find(
-                                (c) => c.dow === row.dow && c.hour === h
-                              );
-                              const w = cell?.avgPowerW || 0;
-                              const ratio = w / maxHeatW;
-                              const isSel =
-                                selectedHeat?.dow === row.dow && selectedHeat?.hour === h;
-                              const bg =
-                                ratio < 0.2
-                                  ? 'bg-[#EEF5F1]'
-                                  : ratio < 0.4
-                                    ? 'bg-[#BCE0CD]'
-                                    : ratio < 0.65
-                                      ? 'bg-[#F5D69B]'
-                                      : ratio < 0.85
-                                        ? 'bg-[#E69B6B]'
-                                        : 'bg-[#C84B4B]';
-                              return (
-                                <button
-                                  key={h}
-                                  type="button"
-                                  onClick={() =>
-                                    setSelectedHeat(isSel ? null : { dow: row.dow, hour: h })
-                                  }
-                                  className={`h-6 rounded ${bg} cursor-pointer ${
-                                    isSel ? 'ring-2 ring-[#1F2421]' : ''
-                                  }`}
-                                />
-                              );
-                            })}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+              {analytics.topPeaks.length > 0 && (
+                <div className="pt-2.5 border-t border-[#EFEBE4] space-y-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#656E68]">
+                    Appels de puissance maximaux (pas 30 min)
                   </div>
-                )}
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  {analytics.optimalHcWindows.length > 0 && (
-                    <div className="space-y-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-[#5D6660]">
-                        Meilleures plages HC selon tes habitudes
-                      </h4>
-                      <div className="space-y-2">
-                        {analytics.optimalHcWindows.map((w, i) => (
-                          <div key={w.range} className="space-y-1">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className={i === 0 ? 'font-bold text-[#1F2421]' : 'text-[#4C554F]'}>
-                                {w.label} {i === 0 && '★'}
-                              </span>
-                              <span className="font-semibold text-[#3D7A5E]">
-                                {w.hcSharePct}% HC
-                              </span>
-                            </div>
-                            <div className="h-1.5 rounded-full bg-[#F1ECE5] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  i === 0 ? 'bg-[#3D7A5E]' : 'bg-[#94B8A5]'
-                                }`}
-                                style={{ width: `${Math.min(100, w.hcSharePct)}%` }}
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {analytics.topPeaks.length > 0 && (
-                    <div className="space-y-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-[#5D6660] flex items-center gap-1.5">
-                        <Flame className="w-3.5 h-3.5 text-[#C84B4B]" />
-                        Top pics de puissance
-                      </h4>
-                      <div className="divide-y divide-[#F4F0EA] text-xs">
-                        {analytics.topPeaks.slice(0, 6).map((pk, idx) => (
-                          <div key={pk.ts} className="py-1.5 flex items-center justify-between gap-2">
-                            <span className="text-[#7A837D] w-5">#{idx + 1}</span>
-                            <span className="font-medium text-[#1F2421] flex-1">
-                              {formatShortFrDate(pk.date)} à {String(pk.hour).padStart(2, '0')}h
-                              {String(pk.minute).padStart(2, '0')}
-                            </span>
-                            <span className="font-bold text-[#C84B4B]">
-                              {(pk.powerW / 1000).toFixed(2)} kW
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  <div className="divide-y divide-[#F3F0EA] text-xs tabular-nums">
+                    {analytics.topPeaks.slice(0, 4).map((pk) => (
+                      <button
+                        key={pk.ts}
+                        type="button"
+                        onClick={() => {
+                          setCurveDate(pk.date);
+                          setCurveSpan(1);
+                        }}
+                        className="w-full py-1.5 flex items-center justify-between text-left hover:bg-[#FAF8F5] cursor-pointer"
+                      >
+                        <span className="text-[#3F4842]">
+                          {formatShortFrDate(pk.date)} à {String(pk.hour).padStart(2, '0')}h
+                          {String(pk.minute).padStart(2, '0')}
+                        </span>
+                        <span className="font-semibold text-[#181C19]">
+                          {(pk.powerW / 1000).toFixed(2)} kW
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* ==================== TAB 3: MES OFFRES ==================== */}
+      {/* ==================== TAB 2: RENTABILITÉ & PÉRIODES ==================== */}
+      {subTab === 'profitability' && analytics && hasData && (
+        <div className="space-y-4">
+          {/* Coverage & Pricing Mode Bar */}
+          <div className="bg-white rounded-xl border border-[#E4DFD7] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-[#4E5751] leading-relaxed">
+              <span
+                className={`inline-block mr-2 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide ${
+                  analytics.dataCoverage.reliability === 'high'
+                    ? 'bg-[#EAF3EE] text-[#1F5B43]'
+                    : analytics.dataCoverage.reliability === 'medium'
+                      ? 'bg-[#F5F2EC] text-[#4E5751]'
+                      : 'bg-[#FDF4E7] text-[#8E5B0E]'
+                }`}
+              >
+                {analytics.dataCoverage.reliability === 'high'
+                  ? 'Échantillon annuel'
+                  : analytics.dataCoverage.reliability === 'medium'
+                    ? 'Échantillon partiel'
+                    : 'Biais saisonnier'}
+              </span>
+              {analytics.dataCoverage.note}
+            </div>
+
+            <div className="inline-flex p-0.5 rounded-lg bg-[#F5F2EC] border border-[#E5E0D8] text-xs shrink-0 self-start sm:self-center">
+              <button
+                type="button"
+                onClick={() => setPricingMode('current')}
+                className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer ${
+                  pricingMode === 'current' ? 'bg-white text-[#181C19] shadow-2xs' : 'text-[#5D6660]'
+                }`}
+              >
+                Grille actuelle
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingMode('historical')}
+                className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer ${
+                  pricingMode === 'historical' ? 'bg-white text-[#181C19] shadow-2xs' : 'text-[#5D6660]'
+                }`}
+              >
+                Grilles historiques
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible Simulation Controls */}
+          <div className="bg-white rounded-xl border border-[#E4DFD7] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowSimulator((v) => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#FAF8F5] cursor-pointer"
+            >
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#181C19]">
+                <Sliders className="w-3.5 h-3.5 text-[#525B55]" />
+                <span>Paramètres de calcul</span>
+                <span className="font-normal text-[#656E68] tabular-nums">
+                  ({powerKva} kVA · {hcRanges}
+                  {shiftPct > 0 ? ` · report HC +${shiftPct}%` : ''}
+                  {redReductionPct > 0 ? ` · effacement Rouge -${redReductionPct}%` : ''})
+                </span>
+                {simModified && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#EDF4F0] text-[#1F5B43] text-[10px] font-bold">
+                    Simulé
+                  </span>
+                )}
+              </div>
+              {showSimulator ? (
+                <ChevronUp className="w-4 h-4 text-[#656E68]" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[#656E68]" />
+              )}
+            </button>
+
+            {showSimulator && (
+              <div className="px-4 pb-4 pt-3 border-t border-[#EFEBE4] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+                <div>
+                  <label className="block font-semibold text-[#4E5751] mb-1.5">Puissance (kVA)</label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {KVA_OPTIONS.map((kva) => (
+                      <button
+                        key={kva}
+                        type="button"
+                        onClick={() => setPowerKva(kva)}
+                        className={`py-1.5 rounded-lg font-semibold border cursor-pointer tabular-nums ${
+                          powerKva === kva
+                            ? 'bg-[#181C19] text-white border-[#181C19]'
+                            : 'bg-white text-[#4E5751] border-[#DDD7CE]'
+                        }`}
+                      >
+                        {kva}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#4E5751] mb-1.5">Plage Heures Creuses</label>
+                  <select
+                    value={hcRanges}
+                    onChange={(e) => setHcRanges(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-[#D8D2C8] bg-white text-xs"
+                  >
+                    {HC_PRESETS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#4E5751] mb-1.5">Jour bonus Zen WE+</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { dow: 1, label: 'Lundi' },
+                      { dow: 3, label: 'Mercredi' },
+                      { dow: 5, label: 'Vendredi' },
+                    ].map((d) => (
+                      <button
+                        key={d.dow}
+                        type="button"
+                        onClick={() => setBonusDay(d.dow)}
+                        className={`py-1.5 rounded-lg font-semibold border cursor-pointer ${
+                          bonusDay === d.dow
+                            ? 'bg-[#181C19] text-white border-[#181C19]'
+                            : 'bg-white text-[#4E5751] border-[#DDD7CE]'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between font-semibold text-[#4E5751] mb-1">
+                    <span>Report HP → HC simulé</span>
+                    <span className="tabular-nums text-[#1F5B43]">+{shiftPct} %</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={50}
+                    step={5}
+                    value={shiftPct}
+                    onChange={(e) => setShiftPct(Number(e.target.value))}
+                    className="w-full accent-[#1F5B43] cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between font-semibold text-[#4E5751] mb-1">
+                    <span>Effacement HP Rouge / Sobriété</span>
+                    <span className="tabular-nums text-[#B23A3A]">-{redReductionPct} %</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={60}
+                    step={5}
+                    value={redReductionPct}
+                    onChange={(e) => setRedReductionPct(Number(e.target.value))}
+                    className="w-full accent-[#B23A3A] cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#4E5751] mb-1.5">Filtrer les dates</label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      value={dateFrom}
+                      onChange={(e) => setDateFrom(e.target.value)}
+                      className="compact-input flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-[#D8D2C8] text-xs"
+                    />
+                    <span className="text-[#757E78]">–</span>
+                    <input
+                      type="date"
+                      value={dateTo}
+                      onChange={(e) => setDateTo(e.target.value)}
+                      className="compact-input flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-[#D8D2C8] text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 1. Comparative Financial Table (Constaté vs Projeté) */}
+          <div className="bg-white rounded-xl border border-[#E4DFD7] overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[#EFEBE4] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif-display text-base sm:text-lg font-bold text-[#181C19]">
+                  Comparatif financier ({powerKva} kVA · {pricingMode === 'historical' ? 'grilles historiques' : 'grille actuelle'})
+                </h2>
+                <p className="text-[11px] text-[#656E68]">
+                  Classement par coût constaté sur la période ({analytics.summary.totalDays} j). Cliquez une ligne pour le détail par tranche.
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs tabular-nums">
+                <thead>
+                  <tr className="bg-[#F9F7F4] border-b border-[#E8E3DB] text-[11px] text-[#5D6660] font-semibold">
+                    <th className="py-2.5 px-4">Offre &amp; régime</th>
+                    <th className="py-2.5 px-3 text-right">Constaté ({analytics.summary.totalDays} j)</th>
+                    <th className="py-2.5 px-3 text-right">Écart période</th>
+                    <th className="py-2.5 px-3 text-right">Projeté / an</th>
+                    <th className="py-2.5 px-3 text-right hidden md:table-cell">€/kWh eff.</th>
+                    <th className="py-2.5 px-3 text-center hidden sm:table-cell">Mois rentables</th>
+                    <th className="py-2.5 px-3 text-right hidden lg:table-cell">Hiver / Été</th>
+                    <th className="py-2.5 px-4 text-right">Contrat</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1EDE6]">
+                  {visibleOffers.map((t, idx) => {
+                    const isExpanded = Boolean(expandedOfferIds[t.tariffId]);
+                    return (
+                      <Fragment key={t.tariffId}>
+                        <tr
+                          onClick={() =>
+                            setExpandedOfferIds((prev) => ({ ...prev, [t.tariffId]: !prev[t.tariffId] }))
+                          }
+                          className={`hover:bg-[#FAF8F5] cursor-pointer transition ${
+                            idx === 0 ? 'bg-[#F5FAF7]/60' : ''
+                          }`}
+                        >
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-[#181C19]">{t.name}</span>
+                              {t.isCurrent && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#181C19] text-white text-[10px] font-semibold">
+                                  Actuel
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#656E68] mt-0.5">{t.regimeLabel}</div>
+                          </td>
+                          <td className="py-3 px-3 text-right font-bold text-[#181C19]">
+                            {formatEur(t.periodTotalCost)}
+                          </td>
+                          <td
+                            className={`py-3 px-3 text-right font-semibold ${
+                              t.isCurrent
+                                ? 'text-[#757E78]'
+                                : t.savingsVsCurrentPeriod > 0.05
+                                  ? 'text-[#1F5B43]'
+                                  : t.savingsVsCurrentPeriod < -0.05
+                                    ? 'text-[#B23A3A]'
+                                    : 'text-[#656E68]'
+                            }`}
+                          >
+                            {t.isCurrent ? 'Réf.' : formatSignedEur(t.savingsVsCurrentPeriod)}
+                          </td>
+                          <td className="py-3 px-3 text-right font-semibold text-[#2E3530]">
+                            {formatEur(t.annualProjectedCost, 0)}
+                          </td>
+                          <td className="py-3 px-3 text-right text-[#525B55] hidden md:table-cell">
+                            {t.effectivePricePerKwh.toFixed(4)} €
+                          </td>
+                          <td className="py-3 px-3 text-center hidden sm:table-cell">
+                            {t.isCurrent ? (
+                              <span className="text-[#757E78]">—</span>
+                            ) : (
+                              <span
+                                className={`font-semibold ${
+                                  t.periodSummary.profitableMonths > t.periodSummary.losingMonths
+                                    ? 'text-[#1F5B43]'
+                                    : 'text-[#B23A3A]'
+                                }`}
+                              >
+                                {t.periodSummary.profitableMonths}/{t.periodSummary.totalMonths}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right hidden lg:table-cell">
+                            {t.isCurrent ? (
+                              <span className="text-[#757E78]">—</span>
+                            ) : (
+                              <span className="text-[11px]">
+                                <span
+                                  className={
+                                    t.periodSummary.winterDeltaEur >= 0 ? 'text-[#1F5B43]' : 'text-[#B23A3A]'
+                                  }
+                                >
+                                  H {formatSignedEur(t.periodSummary.winterDeltaEur, 1)}
+                                </span>
+                                {' / '}
+                                <span
+                                  className={
+                                    t.periodSummary.summerDeltaEur >= 0 ? 'text-[#1F5B43]' : 'text-[#B23A3A]'
+                                  }
+                                >
+                                  É {formatSignedEur(t.periodSummary.summerDeltaEur, 1)}
+                                </span>
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            className="py-3 px-4 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {!t.isCurrent ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleSetCurrentTariff(t.tariffId)}
+                                className="px-2 py-1 rounded border border-[#D8D2C8] hover:border-[#181C19] text-[11px] font-medium text-[#2E3530] cursor-pointer"
+                              >
+                                Définir
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-[#757E78]">Réf.</span>
+                            )}
+                          </td>
+                        </tr>
+                        {isExpanded && (
+                          <tr className="bg-[#FAF8F5]">
+                            <td colSpan={8} className="px-4 py-3 text-xs space-y-2">
+                              <div className="flex flex-wrap gap-x-5 gap-y-1 text-[#4E5751]">
+                                <span>
+                                  Abonnement : <strong>{formatEur(t.subscriptionMonthly)}/mois</strong> ({formatEur(t.periodSubscriptionCost)} sur la période)
+                                </span>
+                                <span>
+                                  Énergie : <strong>{formatEur(t.periodEnergyCost)}</strong>
+                                </span>
+                                <span>
+                                  Révision : <strong>{t.revisionRule}</strong>
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {Object.entries(t.breakdown).map(([k, v]) => (
+                                  <span
+                                    key={k}
+                                    className="px-2 py-0.5 rounded bg-white border border-[#E4DFD7] text-[11px] text-[#2E3530]"
+                                  >
+                                    {k} : {v.kwh} kWh ({formatEur(v.cost)})
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {rankedOffers.length > 6 && (
+              <button
+                type="button"
+                onClick={() => setShowAllOffers((v) => !v)}
+                className="w-full py-2.5 border-t border-[#EFEBE4] text-xs font-semibold text-[#4E5751] hover:bg-[#FAF8F5] cursor-pointer"
+              >
+                {showAllOffers
+                  ? 'Réduire au Top 6'
+                  : `Afficher toutes les offres (${rankedOffers.length})`}
+              </button>
+            )}
+          </div>
+
+          {/* 2. Month-by-Month Profitability Matrix (Rentable vs Perdante par période!) */}
+          {analytics.monthlyProfitability.length > 0 && selectedCompareOffer && (
+            <div className="bg-white rounded-xl border border-[#E4DFD7] overflow-hidden">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[#EFEBE4] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-serif-display text-base sm:text-lg font-bold text-[#181C19]">
+                    Rentabilité par période (mois par mois)
+                  </h2>
+                  <p className="text-[11px] text-[#656E68]">
+                    Écart mensuel exact face à votre contrat actuel ({analytics.currentTariff?.name || 'référence'}).
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs">
+                  <label className="text-[#5D6660] font-medium">Offre comparée :</label>
+                  <select
+                    value={selectedCompareOffer.tariffId}
+                    onChange={(e) => setCompareOfferId(Number(e.target.value))}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#D8D2C8] bg-white text-xs font-semibold text-[#181C19]"
+                  >
+                    {rankedOffers.map((t) => (
+                      <option key={t.tariffId} value={t.tariffId}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs tabular-nums">
+                  <thead>
+                    <tr className="bg-[#F9F7F4] border-b border-[#E8E3DB] text-[11px] text-[#5D6660] font-semibold">
+                      <th className="py-2.5 px-4">Mois</th>
+                      <th className="py-2.5 px-3 text-right">Conso</th>
+                      <th className="py-2.5 px-3 text-right hidden sm:table-cell">HC / WE</th>
+                      <th className="py-2.5 px-3 text-right">Actuel</th>
+                      <th className="py-2.5 px-3 text-right">{selectedCompareOffer.name.split('—')[0].trim()}</th>
+                      <th className="py-2.5 px-3 text-right">Gain / Perte</th>
+                      <th className="py-2.5 px-3 text-center">Statut</th>
+                      <th className="py-2.5 px-4 hidden md:table-cell">Meilleure offre du mois</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1EDE6]">
+                    {analytics.monthlyProfitability.map((mp) => {
+                      const entry = mp.byTariff.find((x) => x.tariffId === selectedCompareOffer.tariffId);
+                      const delta = entry?.deltaVsCurrent ?? 0;
+                      const isGain = delta > 0.05;
+                      const isLoss = delta < -0.05;
+                      return (
+                        <tr key={mp.month} className="hover:bg-[#FAF8F5]">
+                          <td className="py-2.5 px-4">
+                            <div className="font-semibold text-[#181C19]">{formatMonthFr(mp.month)}</div>
+                            <div className="text-[10px] text-[#656E68]">
+                              {mp.days} j · {mp.season === 'winter' ? 'Hiver' : 'Été'}
+                              {mp.tempoRedDays > 0 ? ` · ${mp.tempoRedDays} j Rouge` : ''}
+                              {pricingMode === 'historical' ? ` · ${mp.tariffPeriodLabel}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-medium text-[#2E3530]">
+                            {mp.kwh} kWh
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-[#5D6660] hidden sm:table-cell">
+                            {mp.hcSharePct}% / {mp.weekendSharePct}%
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-[#4E5751]">
+                            {formatEur(mp.currentCost)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-semibold text-[#181C19]">
+                            {formatEur(entry?.cost ?? 0)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right font-bold ${
+                              isGain ? 'text-[#1F5B43]' : isLoss ? 'text-[#B23A3A]' : 'text-[#656E68]'
+                            }`}
+                          >
+                            {formatSignedEur(delta)}
+                          </td>
+                          <td className="py-2.5 px-3 text-center">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                isGain
+                                  ? 'bg-[#EAF3EE] text-[#1F5B43]'
+                                  : isLoss
+                                    ? 'bg-[#FDF1F1] text-[#B23A3A]'
+                                    : 'bg-[#F3F0EA] text-[#656E68]'
+                              }`}
+                            >
+                              {isGain ? 'Rentable' : isLoss ? 'Perdante' : 'Neutre'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-[#4E5751] hidden md:table-cell">
+                            <span className="font-medium text-[#181C19]">{mp.bestOfferName}</span>{' '}
+                            <span className="text-[#656E68]">({formatEur(mp.bestCost)})</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-[#F7F5F1] border-t border-[#DDD7CE] font-bold text-[#181C19]">
+                      <td className="py-2.5 px-4">
+                        Total ({analytics.monthlyProfitability.length} mois)
+                      </td>
+                      <td className="py-2.5 px-3 text-right">{analytics.summary.totalKwh} kWh</td>
+                      <td className="py-2.5 px-3 hidden sm:table-cell" />
+                      <td className="py-2.5 px-3 text-right">
+                        {formatEur(analytics.currentTariff?.periodTotalCost ?? 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        {formatEur(selectedCompareOffer.periodTotalCost)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right ${
+                          selectedCompareOffer.savingsVsCurrentPeriod >= 0
+                            ? 'text-[#1F5B43]'
+                            : 'text-[#B23A3A]'
+                        }`}
+                      >
+                        {formatSignedEur(selectedCompareOffer.savingsVsCurrentPeriod)}
+                      </td>
+                      <td colSpan={2} className="py-2.5 px-4 text-[11px] font-medium text-[#4E5751]">
+                        Hiver : {formatSignedEur(selectedCompareOffer.periodSummary.winterDeltaEur)} · Été :{' '}
+                        {formatSignedEur(selectedCompareOffer.periodSummary.summerDeltaEur)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 3. Mathematical Breakeven Thresholds */}
+          {analytics.breakevens.length > 0 && (
+            <div className="space-y-2.5">
+              <h3 className="font-serif-display text-base font-bold text-[#181C19]">
+                Seuils de rentabilité (grille {powerKva} kVA)
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {analytics.breakevens.map((bk) => (
+                  <div
+                    key={bk.id}
+                    className="bg-white rounded-xl border border-[#E4DFD7] p-4 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-[#181C19]">{bk.label}</div>
+                        <div className="text-[11px] text-[#656E68]">{bk.comparison}</div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-bold tabular-nums shrink-0 ${
+                          bk.isProfitable
+                            ? 'bg-[#EAF3EE] text-[#1F5B43]'
+                            : 'bg-[#FDF1F1] text-[#B23A3A]'
+                        }`}
+                      >
+                        {bk.marginLabel}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+                      <span className="text-[#525B55]">
+                        Seuil : <strong className="text-[#181C19]">{bk.thresholdLabel}</strong>
+                      </span>
+                      <span className="text-[#525B55]">
+                        Constaté : <strong className="text-[#181C19]">{bk.measuredLabel}</strong>
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#5D6660] leading-relaxed">{bk.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 3: ÉVOLUTIONS TARIFAIRES & MARCHÉ ==================== */}
+      {subTab === 'market' && analytics && (
+        <div className="space-y-4">
+          {/* Historical Price Chart (2024 - 2026) */}
+          <div className="bg-white rounded-xl border border-[#E4DFD7] p-4 sm:p-5 space-y-3">
+            <div>
+              <h2 className="font-serif-display text-base sm:text-lg font-bold text-[#181C19]">
+                Évolution des prix TTC du kWh (2024 – 2026 · repère 6 kVA)
+              </h2>
+              <p className="text-xs text-[#656E68]">
+                Comparaison des révisions réglementées (TRV CRE) et des offres de marché EDF Zen.
+              </p>
+            </div>
+            <TariffHistoryChart history={analytics.tariffHistory} />
+          </div>
+
+          {/* Chronological Table of Revisions */}
+          <div className="bg-white rounded-xl border border-[#E4DFD7] overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[#EFEBE4]">
+              <h3 className="font-serif-display text-base font-bold text-[#181C19]">
+                Historique des grilles tarifaires (6 kVA TTC)
+              </h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs tabular-nums">
+                <thead>
+                  <tr className="bg-[#F9F7F4] border-b border-[#E8E3DB] text-[11px] text-[#5D6660] font-semibold">
+                    <th className="py-2.5 px-4">Date</th>
+                    <th className="py-2.5 px-3 text-right">Abo / mois</th>
+                    <th className="py-2.5 px-3 text-right">TRV Base</th>
+                    <th className="py-2.5 px-3 text-right">TRV HP / HC</th>
+                    <th className="py-2.5 px-3 text-right">Seuil HC</th>
+                    <th className="py-2.5 px-3 text-right">Tempo B / R HP</th>
+                    <th className="py-2.5 px-3 text-right">Zen Online</th>
+                    <th className="py-2.5 px-3 text-right">Zen Fixe</th>
+                    <th className="py-2.5 px-4 hidden lg:table-cell">Fait marquant</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1EDE6]">
+                  {analytics.tariffHistory.map((h) => (
+                    <tr key={h.id} className="hover:bg-[#FAF8F5]">
+                      <td className="py-2.5 px-4 font-semibold text-[#181C19] whitespace-nowrap">
+                        {h.label}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">{h.sub6Monthly.toFixed(2)} €</td>
+                      <td className="py-2.5 px-3 text-right font-semibold">{h.baseKwh.toFixed(4)} €</td>
+                      <td className="py-2.5 px-3 text-right">
+                        {h.hpKwh.toFixed(4)} / {h.hcKwh.toFixed(4)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-[#1F5B43] font-medium">
+                        {h.hphcBreakevenPct.toFixed(1)} %
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        {h.tempoBlueHp.toFixed(4)} / {h.tempoRedHp.toFixed(4)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">{h.zenOnlineBase.toFixed(4)} €</td>
+                      <td className="py-2.5 px-3 text-right">{h.zenFixeBase.toFixed(4)} €</td>
+                      <td className="py-2.5 px-4 text-[11px] text-[#525B55] hidden lg:table-cell">
+                        {h.event}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Market Sensitivity Stress-Test (±10% kWh revision) */}
+          {hasData && analytics.tariffs.length > 0 && (
+            <div className="bg-white rounded-xl border border-[#E4DFD7] overflow-hidden">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[#EFEBE4]">
+                <h3 className="font-serif-display text-base font-bold text-[#181C19]">
+                  Exposition aux révisions tarifaires — test de sensibilité (±10 % sur le kWh)
+                </h3>
+                <p className="text-[11px] text-[#656E68]">
+                  Impact annuel estimé sur votre profil ({analytics.summary.annualProjectedKwh.toLocaleString('fr-FR')} kWh/an projetés). Sur un prix fixe HT, seuls l’acheminement et les taxes (~35 % du kWh TTC) varient.
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs tabular-nums">
+                  <thead>
+                    <tr className="bg-[#F9F7F4] border-b border-[#E8E3DB] text-[11px] text-[#5D6660] font-semibold">
+                      <th className="py-2.5 px-4">Offre</th>
+                      <th className="py-2.5 px-3">Régime contractuel</th>
+                      <th className="py-2.5 px-3 text-right">Actuel / an</th>
+                      <th className="py-2.5 px-3 text-right">Scénario -10 %</th>
+                      <th className="py-2.5 px-3 text-right">Scénario +10 %</th>
+                      <th className="py-2.5 px-4 hidden md:table-cell">Mécanisme de révision</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1EDE6]">
+                    {analytics.tariffs.slice(0, 8).map((t) => (
+                      <tr key={t.tariffId} className="hover:bg-[#FAF8F5]">
+                        <td className="py-2.5 px-4 font-semibold text-[#181C19]">{t.name}</td>
+                        <td className="py-2.5 px-3 text-[#4E5751]">{t.regimeLabel}</td>
+                        <td className="py-2.5 px-3 text-right font-semibold">
+                          {formatEur(t.annualProjectedCost, 0)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-[#1F5B43]">
+                          {formatEur(t.annualProjectedCost + t.sensitivityMinus10Eur, 0)} (
+                          {formatSignedEur(t.sensitivityMinus10Eur, 0)})
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-[#B23A3A]">
+                          {formatEur(t.annualProjectedCost + t.sensitivityPlus10Eur, 0)} (
+                          {formatSignedEur(t.sensitivityPlus10Eur, 0)})
+                        </td>
+                        <td className="py-2.5 px-4 text-[11px] text-[#525B55] hidden md:table-cell">
+                          {t.revisionRule}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 4: CONTRATS ==================== */}
       {subTab === 'tariffs' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs sm:text-sm text-[#5D6660]">
-              Offres EDF 2026 pré-remplies. Ajoute ton contrat exact si tu es chez un autre
-              fournisseur.
+            <p className="text-xs sm:text-sm text-[#525B55]">
+              Grilles TTC 2026 (repère 6 kVA, ajustement automatique selon la puissance choisie).
             </p>
             <button
               type="button"
               onClick={() => setShowAddTariff((v) => !v)}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#3D7A5E] text-white text-xs font-semibold cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#181C19] text-white text-xs font-semibold cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              Ajouter mon offre
+              <Plus className="w-3.5 h-3.5" />
+              Ajouter un contrat
             </button>
           </div>
 
           {showAddTariff && (
             <form
               onSubmit={(e) => void handleCreateTariff(e)}
-              className="bg-white rounded-2xl border border-[#3D7A5E]/40 p-4 sm:p-5 space-y-3"
+              className="bg-white rounded-xl border border-[#CFC9BF] p-4 sm:p-5 space-y-3"
             >
-              <div className="text-sm font-bold text-[#1F2421]">Nouveau contrat / offre</div>
+              <div className="text-sm font-bold text-[#181C19]">Nouveau contrat personnalisé</div>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <input
                   type="text"
                   value={tName}
                   onChange={(e) => setTName(e.target.value)}
-                  placeholder="Nom (ex. Octopus Eco)"
-                  className="sm:col-span-2 px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                  placeholder="Nom de l’offre"
+                  className="sm:col-span-2 px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                   required
                 />
                 <input
@@ -1622,14 +2166,14 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                   value={tProvider}
                   onChange={(e) => setTProvider(e.target.value)}
                   placeholder="Fournisseur"
-                  className="px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                  className="px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                 />
                 <select
                   value={tType}
                   onChange={(e) =>
                     setTType(e.target.value as 'base' | 'hphc' | 'tempo' | 'weekend')
                   }
-                  className="px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm bg-white"
+                  className="px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm bg-white"
                 >
                   <option value="base">Base (prix unique)</option>
                   <option value="hphc">HP / HC</option>
@@ -1639,74 +2183,72 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[11px] text-[#6B746E] mb-1">Puissance (kVA)</label>
+                  <label className="block text-[11px] text-[#656E68] mb-1">Puissance (kVA)</label>
                   <input
                     type="number"
                     inputMode="numeric"
                     value={tKva}
                     onChange={(e) => setTKva(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[#6B746E] mb-1">Abo €/mois TTC</label>
+                  <label className="block text-[11px] text-[#656E68] mb-1">Abo €/mois TTC</label>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={tSub}
                     onChange={(e) => setTSub(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                   />
                 </div>
                 {tType === 'base' && (
                   <div>
-                    <label className="block text-[11px] text-[#6B746E] mb-1">Prix €/kWh TTC</label>
+                    <label className="block text-[11px] text-[#656E68] mb-1">Prix €/kWh TTC</label>
                     <input
                       type="text"
                       inputMode="decimal"
                       value={tBase}
                       onChange={(e) => setTBase(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                      className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                     />
                   </div>
                 )}
                 {(tType === 'hphc' || tType === 'weekend') && (
                   <div>
-                    <label className="block text-[11px] text-[#6B746E] mb-1">
-                      {tType === 'weekend' ? 'Prix Semaine €/kWh' : 'Prix HP €/kWh'}
+                    <label className="block text-[11px] text-[#656E68] mb-1">
+                      {tType === 'weekend' ? 'Semaine €/kWh' : 'HP €/kWh'}
                     </label>
                     <input
                       type="text"
                       inputMode="decimal"
                       value={tHp}
                       onChange={(e) => setTHp(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                      className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                     />
                   </div>
                 )}
                 {tType === 'hphc' && (
                   <div>
-                    <label className="block text-[11px] text-[#6B746E] mb-1">Prix HC €/kWh</label>
+                    <label className="block text-[11px] text-[#656E68] mb-1">HC €/kWh</label>
                     <input
                       type="text"
                       inputMode="decimal"
                       value={tHc}
                       onChange={(e) => setTHc(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                      className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                     />
                   </div>
                 )}
                 {tType === 'weekend' && (
                   <div>
-                    <label className="block text-[11px] text-[#6B746E] mb-1">
-                      Prix Week-End €/kWh
-                    </label>
+                    <label className="block text-[11px] text-[#656E68] mb-1">Week-End €/kWh</label>
                     <input
                       type="text"
                       inputMode="decimal"
                       value={tWeekend}
                       onChange={(e) => setTWeekend(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                      className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm"
                     />
                   </div>
                 )}
@@ -1715,13 +2257,13 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                 <button
                   type="button"
                   onClick={() => setShowAddTariff(false)}
-                  className="px-3 py-2 rounded-xl text-xs text-[#6B746E] cursor-pointer"
+                  className="px-3 py-2 rounded-lg text-xs text-[#656E68] cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#3D7A5E] text-white cursor-pointer"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#1F5B43] text-white cursor-pointer"
                 >
                   Enregistrer
                 </button>
@@ -1729,27 +2271,27 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
             </form>
           )}
 
-          <div className="bg-white rounded-2xl border border-[#EAE4DC] divide-y divide-[#F4F0EA]">
+          <div className="bg-white rounded-xl border border-[#E4DFD7] divide-y divide-[#F1EDE6]">
             {tariffs.map((t) => (
               <div
                 key={t.id}
-                className="p-3.5 sm:p-4 flex items-center justify-between gap-3"
+                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 tabular-nums"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-sm font-bold text-[#1F2421]">{t.name}</span>
+                    <span className="text-sm font-semibold text-[#181C19]">{t.name}</span>
                     {t.is_current === 1 && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#1F2421] text-white text-[10px] font-bold">
+                      <span className="px-1.5 py-0.5 rounded bg-[#181C19] text-white text-[10px] font-semibold">
                         Actuel
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-[#5D6660] mt-0.5">
+                  <div className="text-xs text-[#525B55] mt-0.5">
                     {t.subscription_monthly.toFixed(2)} €/mois
-                    {t.price_base ? ` · ${t.price_base} €/kWh` : ''}
-                    {t.price_hp ? ` · HP ${t.price_hp} €` : ''}
-                    {t.price_hc ? ` / HC ${t.price_hc} €` : ''}
-                    {t.price_weekend ? ` / WE ${t.price_weekend} €` : ''}
+                    {t.price_base ? ` · ${t.price_base.toFixed(4)} €/kWh` : ''}
+                    {t.price_hp ? ` · HP ${t.price_hp.toFixed(4)} €` : ''}
+                    {t.price_hc ? ` / HC ${t.price_hc.toFixed(4)} €` : ''}
+                    {t.price_weekend ? ` / WE ${t.price_weekend.toFixed(4)} €` : ''}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -1757,9 +2299,9 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                     <button
                       type="button"
                       onClick={() => void handleSetCurrentTariff(t.id)}
-                      className="px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#DDD6CC] hover:border-[#3D7A5E] text-xs font-semibold text-[#3F4842] cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg border border-[#D8D2C8] hover:border-[#181C19] text-xs font-semibold text-[#2E3530] cursor-pointer"
                     >
-                      Actuel
+                      Définir actuel
                     </button>
                   )}
                   {!t.code && (
@@ -1767,8 +2309,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                       type="button"
                       onClick={() => void handleDeleteTariff(t.id)}
                       aria-label={`Supprimer ${t.name}`}
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-[#9DA6A0] hover:text-[#B93838] hover:bg-[#FDECEC] cursor-pointer"
-                      title="Supprimer"
+                      className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8B938D] hover:text-[#B23A3A] hover:bg-[#FDF1F1] cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
