@@ -649,6 +649,10 @@ export interface EnergyApiConfig {
   prm: string;
   tokenConfigured: boolean;
   hcRanges: string;
+  autoSync?: boolean;
+  lastSyncAt?: string | null;
+  lastSyncStatus?: string | null;
+  lastSyncSummary?: string | null;
 }
 
 export type FurnishingCategory =

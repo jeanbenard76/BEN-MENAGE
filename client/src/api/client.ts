@@ -499,6 +499,7 @@ export const api = {
     prm?: string;
     token?: string;
     hcRanges?: string;
+    autoSync?: boolean;
   }) =>
     request<{ ok: boolean }>('/api/energy/api-config', {
       method: 'PUT',
@@ -509,6 +510,7 @@ export const api = {
     prm?: string;
     token?: string;
     days?: number;
+    autoSync?: boolean;
   }) =>
     request<{
       ok: boolean;

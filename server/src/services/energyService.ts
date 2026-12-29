@@ -1,4 +1,4 @@
-import { db } from '../db.js';
+import { db, getSetting, setSetting } from '../db.js';
 import { addDays, getTodayDateStr } from '../utils/dates.js';
 
 export type EnergyTariffType =
@@ -227,6 +227,7 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
   // 1. JSON format (Conso API v2 grandeur[].points[], MyElectricalData / Enedis v5 interval_reading)
   if (text.startsWith('{') || text.startsWith('[')) {
     const json = JSON.parse(text) as {
+      pas?: string;
       grandeur?: Array<{
         unite?: string;
         grandeurPhysique?: string;
@@ -240,7 +241,7 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
       reading_type?: { unit?: string };
     } | Array<{ date?: string; ts?: string; d?: string; value?: string | number; v?: string | number; kwh?: number; power_w?: number }>;
 
-    // Conso API v2 (Enedis Mesure Synchrone V2): { grandeur: [{ unite, points: [{ d, v }] }] }
+    // Conso API v2 (Enedis Mesure Synchrone V2): { pas, grandeur: [{ unite, points: [{ d, v }] }] }
     if (!Array.isArray(json) && Array.isArray(json.grandeur) && json.grandeur.length > 0) {
       const g = json.grandeur.find((item) => Array.isArray(item.points) && item.points.length > 0);
       if (g && g.points && g.points.length > 0) {
@@ -249,6 +250,7 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
           g.points.map((pt) => ({
             rawDate: String(pt.d || ''),
             rawValue: Number(pt.v),
+            intervalLength: json.pas,
           })),
           unitHint,
           source
@@ -283,42 +285,76 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
     throw new Error('Fichier CSV trop court (au moins 2 lignes attendues).');
   }
 
-  const firstFew = lines.slice(0, 12).join('\n').toLowerCase();
-  const isPmaxFile = firstFew.includes('puissance max') || firstFew.includes('pmax') || firstFew.includes('(va)');
-  const unitHint = firstFew.includes('(kwh)') || firstFew.includes('kwh')
-    ? 'kwh'
-    : firstFew.includes('(wh)') || firstFew.includes(' wh')
-    ? 'wh'
-    : firstFew.includes('(kva)')
-    ? 'kva'
-    : firstFew.includes('(va)')
-    ? 'va'
-    : firstFew.includes('(w)') || firstFew.includes('puissance')
-    ? 'w'
-    : '';
-
   // Detect delimiter (; or , or \t) from an actual data row containing both a date and a delimiter
+  const firstDataLineIdx = lines.findIndex(
+    (l) => /[;\t,]/.test(l) && /\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4}/.test(l)
+  );
   const sampleLine =
-    lines.find((l) => /[;\t,]/.test(l) && /\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4}/.test(l)) ||
+    (firstDataLineIdx >= 0 ? lines[firstDataLineIdx] : undefined) ||
     lines.find((l) => /[;\t]/.test(l)) ||
     lines[1] ||
     lines[0];
   const delimiter = sampleLine.includes(';') ? ';' : sampleLine.includes('\t') ? '\t' : ',';
 
+  // Inspect header line immediately before data first, then top metadata (excluding subscribed power)
+  const headerLine = firstDataLineIdx > 0 ? lines[firstDataLineIdx - 1].toLowerCase() : lines[0].toLowerCase();
+  const firstFewClean = lines
+    .slice(0, 12)
+    .filter((l) => !/puissance\s+souscrite/i.test(l))
+    .join('\n')
+    .toLowerCase();
+  const isPmaxFile =
+    headerLine.includes('puissance max') ||
+    headerLine.includes('pmax') ||
+    firstFewClean.includes('puissance max') ||
+    firstFewClean.includes('pmax') ||
+    headerLine.includes('(va)') ||
+    headerLine.includes('(kva)');
+
+  const detectUnit = (scope: string): string => {
+    if (scope.includes('(kwh)') || /\bkwh\b/.test(scope)) return 'kwh';
+    if (scope.includes('(wh)') || /\bwh\b/.test(scope)) return 'wh';
+    if (scope.includes('(kva)') || /\bkva\b/.test(scope)) return 'kva';
+    if (scope.includes('(va)') || /\bva\b/.test(scope)) return 'va';
+    if (scope.includes('(kw)') || /\bkw\b/.test(scope) || scope.includes('courbe de charge')) return 'kw';
+    if (scope.includes('(w)') || /\bw\b/.test(scope) || scope.includes('puissance')) return 'w';
+    return '';
+  };
+  const unitHint = detectUnit(headerLine) || detectUnit(firstFewClean);
+
   const points: Array<{ rawDate: string; rawValue: number }> = [];
   for (const line of lines) {
     const cols = line.split(delimiter).map((c) => c.trim().replace(/^"|"$/g, ''));
     if (cols.length < 2) continue;
-    // Find which column holds a date/timestamp
-    const dateIdx = cols.findIndex((c) => /^\d{4}-\d{2}-\d{2}/.test(c) || /^\d{2}\/\d{2}\/\d{4}/.test(c));
-    if (dateIdx === -1) continue;
-    // Skip Enedis metadata rows like "PRM;Date début;Date fin" (multiple date columns with no measurement)
-    const secondDateIdx = cols.findIndex(
-      (c, idx) => idx > dateIdx && (/^\d{4}-\d{2}-\d{2}/.test(c) || /^\d{2}\/\d{2}\/\d{4}/.test(c))
-    );
-    if (secondDateIdx !== -1) continue;
+    // Find all columns holding a date or timestamp
+    const dateCols: number[] = [];
+    for (let i = 0; i < cols.length; i++) {
+      if (/^\d{4}-\d{2}-\d{2}/.test(cols[i]) || /^\d{2}\/\d{2}\/\d{4}/.test(cols[i])) {
+        dateCols.push(i);
+      }
+    }
+    if (dateCols.length === 0) continue;
 
-    // Prefer numeric value columns AFTER dateIdx (avoid picking up a 14-digit PRM in col 0!)
+    // Skip Enedis metadata rows like "PRM;Date début;Date fin;6 kVA" (2+ date-only columns, no timestamps)
+    const allDateOnly = dateCols.length >= 2 && dateCols.every((idx) => parseTimestamp(cols[idx]) === null);
+    if (allDateOnly) continue;
+
+    const dateIdx = dateCols[0];
+    let rawDate = cols[dateIdx];
+    let valueStartIdx = dateCols[dateCols.length - 1] + 1;
+
+    // Handle split Date + Time columns (e.g. "01/12/2026;00:30;1,42")
+    if (
+      dateCols.length === 1 &&
+      parseTimestamp(rawDate) === null &&
+      cols[dateIdx + 1] &&
+      /^\d{1,2}:\d{2}(:\d{2})?$/.test(cols[dateIdx + 1])
+    ) {
+      rawDate = `${rawDate} ${cols[dateIdx + 1].padStart(5, '0')}`;
+      valueStartIdx = dateIdx + 2;
+    }
+
+    // Prefer numeric value columns AFTER date/time columns (avoid picking up a 14-digit PRM in col 0!)
     let val = NaN;
     const tryCol = (rawCol: string) => {
       const cleaned = rawCol.replace(/\s+/g, '');
@@ -331,7 +367,7 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
       }
       return false;
     };
-    for (let i = dateIdx + 1; i < cols.length; i++) {
+    for (let i = valueStartIdx; i < cols.length; i++) {
       if (tryCol(cols[i])) break;
     }
     if (!Number.isFinite(val)) {
@@ -340,7 +376,7 @@ export function importEnergyText(rawText: string, source = 'csv'): ImportSummary
       }
     }
     if (!Number.isFinite(val)) continue;
-    points.push({ rawDate: cols[dateIdx], rawValue: val });
+    points.push({ rawDate, rawValue: val });
   }
 
   if (points.length === 0) {
@@ -415,6 +451,9 @@ function storeStructuredPoints(
         } else if (unit === 'wh') {
           kwh = Math.max(0, p.val) / 1000;
           powerW = hours > 0 ? p.val / hours : 0;
+        } else if (unit === 'kw') {
+          powerW = Math.max(0, p.val) * 1000;
+          kwh = Math.max(0, p.val) * hours;
         } else {
           // 'w' (Enedis standard load curve: average power in Watts over step_minutes)
           powerW = Math.max(0, p.val);
@@ -526,7 +565,12 @@ export async function syncFromExternalApi(params: {
   token: string;
   days: number;
 }): Promise<{ loadCurvePoints: number; dailyDays: number; pmaxDays: number }> {
-  const { provider, prm, token, days } = params;
+  const { provider, token, days } = params;
+  const prm = params.prm.replace(/\s+/g, '');
+  if (!/^\d{14}$/.test(prm)) {
+    throw new Error('Le numéro PRM / PDL doit contenir exactement 14 chiffres.');
+  }
+
   const endDate = getTodayDateStr();
   const clampedDays = Math.min(Math.max(days, 7), 365);
   const startDate = addDays(endDate, -clampedDays);
@@ -540,127 +584,227 @@ export async function syncFromExternalApi(params: {
   let loadCurvePoints = 0;
   let dailyDays = 0;
   let pmaxDays = 0;
+  const syncErrState: { lastHttpError: { status: number; detail: string } | null } = {
+    lastHttpError: null,
+  };
+  let rateLimited = false;
 
-  async function fetchJson(url: string): Promise<unknown | null> {
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function fetchJson(url: string): Promise<{ ok: boolean; status: number; data: unknown | null; detail?: string }> {
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), 15000);
     try {
       const res = await fetch(url, { headers, signal: controller.signal });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch {
-      return null;
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const txt = await res.text();
+          detail = txt.slice(0, 180);
+        } catch {
+          // ignore
+        }
+        if (res.status === 401 || res.status === 403 || res.status === 429 || !syncErrState.lastHttpError) {
+          syncErrState.lastHttpError = { status: res.status, detail };
+        }
+        return { ok: false, status: res.status, data: null, detail };
+      }
+      return { ok: true, status: res.status, data: await res.json() };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Erreur réseau';
+      if (!syncErrState.lastHttpError) syncErrState.lastHttpError = { status: 0, detail };
+      return { ok: false, status: 0, data: null, detail };
     } finally {
       clearTimeout(t);
     }
   }
 
-  // Enedis load curve API restricts each call to 7 days -> chunk by 7 days (up to 60 days for load curve)
-  const loadCurveDays = Math.min(clampedDays, 60);
-  for (let offset = loadCurveDays; offset > 0; offset -= 7) {
-    const chunkStart = addDays(endDate, -offset);
-    const chunkEnd = addDays(endDate, -Math.max(0, offset - 7));
-    let data: unknown | null = null;
-    if (provider === 'conso_api') {
-      // Conso API v2 (Mesure Synchrone V2) with legacy fallback
-      data =
-        (await fetchJson(
-          `https://conso.boris.sh/api/courbe_de_charge_consommation?pointId=${encodeURIComponent(prm)}&dateDebut=${chunkStart}&dateFin=${chunkEnd}`
-        )) ||
-        (await fetchJson(
-          `https://conso.boris.sh/api/consumption_load_curve?prm=${encodeURIComponent(prm)}&start=${chunkStart}&end=${chunkEnd}`
-        ));
-    } else {
-      data = await fetchJson(
-        `https://www.myelectricaldata.fr/consumption_load_curve/${encodeURIComponent(prm)}/start/${chunkStart}/end/${chunkEnd}/`
+  async function fetchWithFallback(primaryUrl: string, fallbackUrl?: string): Promise<unknown | null> {
+    const r1 = await fetchJson(primaryUrl);
+    if (r1.ok) return r1.data;
+    if (r1.status === 401) {
+      throw new Error('Token API invalide ou expiré (HTTP 401). Régénère un token sur conso.boris.sh.');
+    }
+    if (r1.status === 403) {
+      throw new Error(
+        `Accès refusé par Enedis pour le PRM ${prm} (HTTP 403). Vérifie que le consentement est bien validé pour ce compteur.`
       );
     }
+    if (r1.status === 429) {
+      rateLimited = true;
+      return null;
+    }
+    if (fallbackUrl && (r1.status === 404 || r1.status === 400)) {
+      const r2 = await fetchJson(fallbackUrl);
+      if (r2.ok) return r2.data;
+      if (r2.status === 429) rateLimited = true;
+    }
+    return null;
+  }
+
+  // Enedis load curve API restricts each call to 7 days -> chunk by 7 days (up to 90 days for 30-min curve)
+  const loadCurveDays = Math.min(clampedDays, 90);
+  let chunkIndex = 0;
+  for (let offset = loadCurveDays; offset > 0; offset -= 7) {
+    if (rateLimited) break;
+    if (chunkIndex > 0) await sleep(220);
+    chunkIndex++;
+
+    const chunkStart = addDays(endDate, -offset);
+    const chunkEnd = addDays(endDate, -Math.max(0, offset - 7));
+    const data =
+      provider === 'conso_api'
+        ? await fetchWithFallback(
+            `https://conso.boris.sh/api/courbe_de_charge_consommation?pointId=${encodeURIComponent(prm)}&dateDebut=${chunkStart}&dateFin=${chunkEnd}`,
+            `https://conso.boris.sh/api/consumption_load_curve?prm=${encodeURIComponent(prm)}&start=${chunkStart}&end=${chunkEnd}`
+          )
+        : await fetchWithFallback(
+            `https://www.myelectricaldata.fr/consumption_load_curve/${encodeURIComponent(prm)}/start/${chunkStart}/end/${chunkEnd}/`
+          );
     if (data) {
       try {
         const res = importEnergyText(JSON.stringify(data), provider);
         loadCurvePoints += res.insertedReadings;
       } catch {
-        // ignore empty chunk
+        // ignore empty chunk (e.g. days before hourly consent was activated)
       }
     }
   }
 
   // Daily consumption over full range
-  const dailyData =
-    provider === 'conso_api'
-      ? (await fetchJson(
-          `https://conso.boris.sh/api/energie_conso_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${startDate}&dateFin=${endDate}`
-        )) ||
-        (await fetchJson(
-          `https://conso.boris.sh/api/daily_consumption?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
-        ))
-      : await fetchJson(
-          `https://www.myelectricaldata.fr/daily_consumption/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`
-        );
-  if (dailyData) {
-    try {
-      const res = importEnergyText(JSON.stringify(dailyData), provider);
-      dailyDays = res.insertedDays;
-    } catch {
-      // ignore
+  if (!rateLimited) {
+    await sleep(220);
+    const dailyData =
+      provider === 'conso_api'
+        ? await fetchWithFallback(
+            `https://conso.boris.sh/api/consommation_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${startDate}&dateFin=${endDate}`,
+            `https://conso.boris.sh/api/daily_consumption?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
+          )
+        : await fetchWithFallback(
+            `https://www.myelectricaldata.fr/daily_consumption/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`
+          );
+    if (dailyData) {
+      try {
+        const res = importEnergyText(JSON.stringify(dailyData), provider);
+        dailyDays = res.insertedDays;
+      } catch {
+        // ignore
+      }
     }
   }
 
   // Daily max power (Pmax) over full range
-  const pmaxData =
-    provider === 'conso_api'
-      ? (await fetchJson(
-          `https://conso.boris.sh/api/puissance_conso_max_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${startDate}&dateFin=${endDate}`
-        )) ||
-        (await fetchJson(
-          `https://conso.boris.sh/api/consumption_max_power?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
-        ))
-      : await fetchJson(
-          `https://www.myelectricaldata.fr/consumption_max_power/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`
-        );
-  if (pmaxData) {
-    try {
-      const json = pmaxData as {
-        grandeur?: Array<{ unite?: string; points?: Array<{ d?: string; v?: string | number }> }>;
-        meter_reading?: { interval_reading?: Array<{ date: string; value: string | number }>; reading_type?: { unit?: string } };
-        interval_reading?: Array<{ date: string; value: string | number }>;
-      };
-      const v2Group = json.grandeur?.find((g) => Array.isArray(g.points) && g.points.length > 0);
-      const isKva = (v2Group?.unite || json.meter_reading?.reading_type?.unit || '').toLowerCase() === 'kva';
-      const rows: Array<{ date: string; val: number }> = v2Group?.points
-        ? v2Group.points.map((p) => ({ date: String(p.d || '').slice(0, 10), val: Number(p.v) }))
-        : (json.meter_reading?.interval_reading || json.interval_reading || []).map((r) => ({
-            date: String(r.date || '').slice(0, 10),
-            val: Number(r.value),
-          }));
+  if (!rateLimited) {
+    await sleep(220);
+    const pmaxData =
+      provider === 'conso_api'
+        ? await fetchWithFallback(
+            `https://conso.boris.sh/api/puissance_conso_max_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${startDate}&dateFin=${endDate}`,
+            `https://conso.boris.sh/api/consumption_max_power?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
+          )
+        : await fetchWithFallback(
+            `https://www.myelectricaldata.fr/consumption_max_power/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`
+          );
+    if (pmaxData) {
+      try {
+        const json = pmaxData as {
+          grandeur?: Array<{ unite?: string; points?: Array<{ d?: string; v?: string | number }> }>;
+          meter_reading?: { interval_reading?: Array<{ date: string; value: string | number }>; reading_type?: { unit?: string } };
+          interval_reading?: Array<{ date: string; value: string | number }>;
+        };
+        const v2Group = json.grandeur?.find((g) => Array.isArray(g.points) && g.points.length > 0);
+        const isKva = (v2Group?.unite || json.meter_reading?.reading_type?.unit || '').toLowerCase() === 'kva';
+        const rows: Array<{ date: string; val: number }> = v2Group?.points
+          ? v2Group.points.map((p) => ({ date: String(p.d || '').slice(0, 10), val: Number(p.v) }))
+          : (json.meter_reading?.interval_reading || json.interval_reading || []).map((r) => ({
+              date: String(r.date || '').slice(0, 10),
+              val: Number(r.value),
+            }));
 
-      const stmt = db.prepare(`
-        INSERT INTO energy_daily (date, kwh, max_power_va, source)
-        VALUES (?, 0, ?, ?)
-        ON CONFLICT(date) DO UPDATE SET max_power_va = excluded.max_power_va
-      `);
-      const tx = db.transaction(() => {
-        for (const row of rows) {
-          const va = isKva ? Math.round(row.val * 1000) : Math.round(row.val);
-          if (/^\d{4}-\d{2}-\d{2}$/.test(row.date) && Number.isFinite(va) && va > 0) {
-            stmt.run(row.date, va, provider);
-            pmaxDays++;
+        const stmt = db.prepare(`
+          INSERT INTO energy_daily (date, kwh, max_power_va, source)
+          VALUES (?, 0, ?, ?)
+          ON CONFLICT(date) DO UPDATE SET max_power_va = excluded.max_power_va
+        `);
+        const tx = db.transaction(() => {
+          for (const row of rows) {
+            const va = isKva ? Math.round(row.val * 1000) : Math.round(row.val);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(row.date) && Number.isFinite(va) && va > 0) {
+              stmt.run(row.date, va, provider);
+              pmaxDays++;
+            }
           }
-        }
-      });
-      tx();
-    } catch {
-      // ignore
+        });
+        tx();
+      } catch {
+        // ignore
+      }
     }
   }
 
   if (loadCurvePoints === 0 && dailyDays === 0 && pmaxDays === 0) {
+    if (rateLimited) {
+      throw new Error('Limite temporaire Conso API atteinte (HTTP 429). Réessaie dans quelques minutes.');
+    }
+    const errStatus = syncErrState.lastHttpError?.status;
+    const statusHint = errStatus ? ` (HTTP ${errStatus})` : '';
     throw new Error(
-      'Aucune donnée récupérée depuis l’API. Vérifie ton PRM (14 chiffres), ton token et que le consentement Enedis est actif.'
+      `Aucune donnée récupérée depuis l’API${statusHint}. Vérifie ton PRM (14 chiffres), ton token et que le consentement Enedis est actif.`
     );
   }
 
+  const nowIso = new Date().toISOString();
+  const summaryLabel = `${loadCurvePoints} pts (30 min) · ${dailyDays} j · ${pmaxDays} Pmax`;
+  setSetting('energy_last_sync_at', nowIso);
+  setSetting('energy_last_sync_status', 'ok');
+  setSetting('energy_last_sync_summary', summaryLabel);
+
   return { loadCurvePoints, dailyDays, pmaxDays };
+}
+
+let energyAutoSyncInFlight = false;
+
+/**
+ * Automatic daily background sync (last 7 days of 30-min load curve + daily + Pmax + Tempo)
+ */
+export async function runScheduledEnergySync(): Promise<{
+  synced: boolean;
+  message: string;
+}> {
+  if (energyAutoSyncInFlight) {
+    return { synced: false, message: 'Synchro énergie déjà en cours.' };
+  }
+  const autoEnabled = getSetting('energy_auto_sync', 'true') !== 'false';
+  const rawProvider = getSetting('energy_api_provider', 'conso_api');
+  const provider: 'conso_api' | 'myelectricaldata' =
+    rawProvider === 'myelectricaldata' ? 'myelectricaldata' : 'conso_api';
+  const prm = getSetting('energy_prm', '').replace(/\s+/g, '');
+  const token = getSetting('energy_api_token', '').trim();
+
+  if (!autoEnabled || !prm || !token) {
+    return { synced: false, message: 'Synchro auto non configurée.' };
+  }
+
+  energyAutoSyncInFlight = true;
+  try {
+    const res = await syncFromExternalApi({ provider, prm, token, days: 7 });
+    try {
+      await syncTempoCalendar();
+    } catch {
+      // Tempo calendar is optional; never fail Linky sync on Tempo outage
+    }
+    return {
+      synced: true,
+      message: `Linky synchronisé (${res.loadCurvePoints} pts 30 min, ${res.dailyDays} j, ${res.pmaxDays} Pmax).`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erreur inconnue';
+    setSetting('energy_last_sync_at', new Date().toISOString());
+    setSetting('energy_last_sync_status', `error: ${msg.slice(0, 180)}`);
+    throw err;
+  } finally {
+    energyAutoSyncInFlight = false;
+  }
 }
 
 /**

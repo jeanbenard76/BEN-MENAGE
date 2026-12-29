@@ -12,8 +12,8 @@ import {
   FileSpreadsheet,
   Flame,
   Gauge,
-  HelpCircle,
   Leaf,
+  Link2,
   Moon,
   Plus,
   RefreshCw,
@@ -25,7 +25,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { EnergyAnalytics, EnergyTariff, ToastAction } from '../types';
+import type { EnergyAnalytics, EnergyApiConfig, EnergyTariff, ToastAction } from '../types';
 
 interface EnergyPageProps {
   onToast: (msg: string, action?: ToastAction) => void;
@@ -60,10 +60,23 @@ function formatShortFrDate(iso: string | null): string {
   return `${parts[2]}/${parts[1]}/${parts[0].slice(2)}`;
 }
 
+function formatSyncTimestamp(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function EnergyPage({ onToast }: EnergyPageProps) {
   const [subTab, setSubTab] = useState<EnergySubTab>('compare');
   const [analytics, setAnalytics] = useState<EnergyAnalytics | null>(null);
   const [tariffs, setTariffs] = useState<EnergyTariff[]>([]);
+  const [apiConfig, setApiConfig] = useState<EnergyApiConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -75,6 +88,15 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
   const [redReductionPct, setRedReductionPct] = useState<number>(0);
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
+
+  // Linky auto-sync form state (Conso API / MyElectricalData)
+  const [drawerMode, setDrawerMode] = useState<'linky' | 'csv'>('linky');
+  const [apiProvider, setApiProvider] = useState<'conso_api' | 'myelectricaldata'>('conso_api');
+  const [apiPrm, setApiPrm] = useState('');
+  const [apiToken, setApiToken] = useState('');
+  const [apiDays, setApiDays] = useState<number>(90);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
+  const [syncingLinky, setSyncingLinky] = useState(false);
 
   // Clean progressive disclosure toggles
   const [showImportPanel, setShowImportPanel] = useState(false);
@@ -106,7 +128,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
   const loadAnalytics = useCallback(async () => {
     setLoading(true);
     try {
-      const [an, tf] = await Promise.all([
+      const [an, tf, cfg] = await Promise.all([
         api.getEnergyAnalytics({
           from: dateFrom || undefined,
           to: dateTo || undefined,
@@ -117,9 +139,14 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
           bonusDay,
         }),
         api.getEnergyTariffs(),
+        api.getEnergyApiConfig(),
       ]);
       setAnalytics(an);
       setTariffs(tf.tariffs);
+      setApiConfig(cfg);
+      setApiProvider(cfg.provider || 'conso_api');
+      setApiPrm((prev) => prev || cfg.prm || '');
+      setAutoSyncEnabled(cfg.autoSync !== false);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erreur chargement énergie');
     } finally {
@@ -130,6 +157,51 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
   useEffect(() => {
     void loadAnalytics();
   }, [loadAnalytics]);
+
+  async function handleLinkySync(e?: FormEvent, quickDays?: number) {
+    if (e) e.preventDefault();
+    const prmClean = (apiPrm || apiConfig?.prm || '').replace(/\s+/g, '');
+    const tokenClean = apiToken.trim();
+    if (!prmClean || (!tokenClean && !apiConfig?.tokenConfigured)) {
+      onToast('Renseigne ton PRM (14 chiffres) et ton token conso.boris.sh.');
+      setDrawerMode('linky');
+      setShowImportPanel(true);
+      return;
+    }
+    setSyncingLinky(true);
+    try {
+      const res = await api.syncEnergyApi({
+        provider: apiProvider,
+        prm: prmClean,
+        token: tokenClean || undefined,
+        days: quickDays ?? apiDays,
+        autoSync: autoSyncEnabled,
+      });
+      setApiToken('');
+      setShowImportPanel(false);
+      setSubTab('compare');
+      onToast(
+        `Linky synchronisé : ${res.result.loadCurvePoints.toLocaleString('fr-FR')} pts (30 min) · ${res.result.dailyDays} j !`
+      );
+      await loadAnalytics();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur de synchronisation Linky');
+      await loadAnalytics();
+    } finally {
+      setSyncingLinky(false);
+    }
+  }
+
+  async function handleToggleAutoSync(next: boolean) {
+    setAutoSyncEnabled(next);
+    try {
+      await api.saveEnergyApiConfig({ autoSync: next });
+      onToast(next ? 'Synchro auto chaque matin (8h) activée.' : 'Synchro auto quotidienne mise en pause.');
+      await loadAnalytics();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur');
+    }
+  }
 
   async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -253,6 +325,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
   const maxDailyKwh = Math.max(1, ...(analytics?.dailySeries.map((d) => d.kwh) || [1]));
 
   const hasData = Boolean(analytics?.hasData);
+  const linkyConnected = Boolean(apiConfig?.tokenConfigured && apiConfig?.prm);
   const simModified =
     shiftPct > 0 || redReductionPct > 0 || Boolean(dateFrom) || Boolean(dateTo) || powerKva !== 6;
 
@@ -283,8 +356,8 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
           </h1>
           <p className="text-xs sm:text-sm text-[#5D6660] lg:mt-0.5 truncate">
             {hasData && analytics
-              ? `CSV Enedis · ${analytics.summary.totalDays} j (${formatShortFrDate(analytics.summary.dateFrom)} → ${formatShortFrDate(analytics.summary.dateTo)})`
-              : 'Importe ton fichier CSV Enedis pour comparer les offres'}
+              ? `${linkyConnected && autoSyncEnabled ? 'Linky auto (8h) · ' : ''}${analytics.summary.totalDays} j (${formatShortFrDate(analytics.summary.dateFrom)} → ${formatShortFrDate(analytics.summary.dateTo)})`
+              : 'Connecte Linky (synchro auto chaque matin) ou importe un CSV'}
           </p>
         </div>
 
@@ -297,33 +370,67 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                 ? 'bg-[#EEF5F1] border-[#3D7A5E] text-[#24533E]'
                 : 'bg-white border-[#EAE4DC] text-[#3F4842] hover:border-[#3D7A5E]'
             }`}
-            title="Aide CSV Enedis, calendrier Tempo et gestion des données"
+            title="Connexion Linky auto, import CSV et gestion des données"
           >
-            <HelpCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-            <span className="hidden sm:inline">Aide &amp; Données</span>
+            <Link2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            <span className="hidden sm:inline">{linkyConnected ? 'Linky & CSV' : 'CSV / Options'}</span>
           </button>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer disabled:opacity-50"
-          >
-            <Upload className="w-4 h-4" />
-            <span>{busy ? 'Import…' : 'Importer CSV'}</span>
-          </button>
+          {linkyConnected ? (
+            <button
+              type="button"
+              disabled={syncingLinky}
+              onClick={() => void handleLinkySync(undefined, 14)}
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncingLinky ? 'animate-spin' : ''}`} />
+              <span>{syncingLinky ? 'Synchro…' : 'Synchroniser'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerMode('linky');
+                setShowImportPanel(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer"
+            >
+              <Zap className="w-4 h-4" />
+              <span>Connecter Linky</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Collapsible CSV Guide & Data Management Drawer (no API clutter!) */}
+      {/* Collapsible Linky Auto-Sync & CSV Drawer */}
       {showImportPanel && (
         <div className="bg-white rounded-2xl border border-[#C6DFD1] p-4 sm:p-5 space-y-4 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <FileSpreadsheet className="w-4 h-4 text-[#3D7A5E]" />
-              <h2 className="font-serif-display text-base font-bold text-[#1F2421]">
-                Importer un CSV Enedis &amp; gérer tes données
-              </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex p-1 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC]">
+              <button
+                type="button"
+                onClick={() => setDrawerMode('linky')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  drawerMode === 'linky'
+                    ? 'bg-[#1F2421] text-white'
+                    : 'text-[#5D6660] hover:text-[#1F2421]'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                Synchro auto Linky
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerMode('csv')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  drawerMode === 'csv'
+                    ? 'bg-[#1F2421] text-white'
+                    : 'text-[#5D6660] hover:text-[#1F2421]'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                CSV &amp; Données
+              </button>
             </div>
             <button
               type="button"
@@ -335,37 +442,147 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            <div className="p-3.5 rounded-xl bg-[#F5FAF7] border border-[#D4E6DC] text-xs text-[#3C5B4B] space-y-2">
-              <div className="font-bold text-[#24533E]">Comment télécharger ton CSV (1 min) :</div>
-              <ol className="list-decimal pl-4 space-y-1 leading-relaxed">
-                <li>
-                  Va sur{' '}
-                  <a
-                    href="https://mon-compte-particulier.enedis.fr"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-semibold text-[#24533E] underline inline-flex items-center gap-0.5"
-                  >
-                    mon-compte-particulier.enedis.fr
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </li>
-                <li>
-                  Ouvre <strong>Mes mesures</strong> puis clique <strong>Télécharger mes données</strong>
-                </li>
-                <li>
-                  Choisis <strong>Consommation horaire</strong> (courbe 30 min) et/ou{' '}
-                  <strong>Puissance maximale</strong>, puis importe le CSV ici.
-                </li>
-              </ol>
-            </div>
+          {drawerMode === 'linky' ? (
+            <form onSubmit={(e) => void handleLinkySync(e)} className="space-y-3.5">
+              <div className="p-3.5 rounded-xl bg-[#F5FAF7] border border-[#D4E6DC] text-xs text-[#3C5B4B] space-y-1.5">
+                <div className="font-bold text-[#24533E]">
+                  Connexion automatique au pas 30 min (gratuit, sans SIRET, sans extension Chrome) :
+                </div>
+                <ol className="list-decimal pl-4 space-y-1 leading-relaxed">
+                  <li>
+                    Ouvre{' '}
+                    <a
+                      href="https://conso.boris.sh"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-bold text-[#24533E] underline inline-flex items-center gap-0.5"
+                    >
+                      conso.boris.sh
+                      <ExternalLink className="w-3 h-3" />
+                    </a>{' '}
+                    et clique <strong>Obtenir un token</strong> (consentement officiel via ton compte Enedis).
+                  </li>
+                  <li>
+                    Colle ton <strong>n° PRM (14 chiffres)</strong> et ton <strong>Token</strong> ci-dessous :
+                    Ben’Ménage récupère ton historique 30 min tout de suite, puis se synchronise{' '}
+                    <strong>automatiquement chaque matin dès 8h00</strong>.
+                  </li>
+                </ol>
+              </div>
 
-            <div className="flex flex-col justify-between gap-3 p-3.5 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#4C554F] mb-1">
+                    N° PRM / PDL (14 chiffres)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={apiPrm}
+                    onChange={(e) => setApiPrm(e.target.value)}
+                    placeholder="Ex. 21362952201297"
+                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#4C554F] mb-1">
+                    Token API {apiConfig?.tokenConfigured ? '(déjà enregistré)' : '*'}
+                  </label>
+                  <input
+                    type="password"
+                    value={apiToken}
+                    onChange={(e) => setApiToken(e.target.value)}
+                    placeholder={
+                      apiConfig?.tokenConfigured
+                        ? 'Laisse vide pour conserver'
+                        : 'Colle ton token conso.boris.sh'
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#4C554F] mb-1">
+                    Historique à récupérer
+                  </label>
+                  <select
+                    value={apiDays}
+                    onChange={(e) => setApiDays(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm bg-white"
+                  >
+                    <option value={14}>14 derniers jours (rapide)</option>
+                    <option value={30}>30 derniers jours (30 min)</option>
+                    <option value={90}>90 derniers jours (30 min)</option>
+                    <option value={365}>1 an (90 j en 30 min + 1 an/j)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#4C554F] mb-1">
+                    Passerelle
+                  </label>
+                  <select
+                    value={apiProvider}
+                    onChange={(e) =>
+                      setApiProvider(e.target.value as 'conso_api' | 'myelectricaldata')
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#DDD6CC] text-sm bg-white"
+                  >
+                    <option value="conso_api">Conso API (conso.boris.sh)</option>
+                    <option value="myelectricaldata">MyElectricalData</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-[#2E3530] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoSyncEnabled}
+                    onChange={(e) => void handleToggleAutoSync(e.target.checked)}
+                    className="w-4 h-4 accent-[#3D7A5E]"
+                  />
+                  Synchroniser automatiquement chaque matin (08h00)
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={syncingLinky}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs font-semibold shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingLinky ? 'animate-spin' : ''}`} />
+                  {syncingLinky
+                    ? 'Synchronisation en cours…'
+                    : linkyConnected
+                      ? 'Enregistrer & synchroniser'
+                      : 'Connecter & synchroniser'}
+                </button>
+              </div>
+
+              {apiConfig?.lastSyncAt && (
+                <div
+                  className={`px-3 py-2 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    apiConfig.lastSyncStatus?.startsWith('error:')
+                      ? 'bg-[#FDECEC] text-[#B93838] border border-[#F8D0D0]'
+                      : 'bg-[#FAF8F5] text-[#4C554F] border border-[#EAE4DC]'
+                  }`}
+                >
+                  <span>
+                    Dernière synchro : <strong>{formatSyncTimestamp(apiConfig.lastSyncAt)}</strong>
+                  </span>
+                  <span>
+                    {apiConfig.lastSyncStatus?.startsWith('error:')
+                      ? apiConfig.lastSyncStatus.replace(/^error:\s*/i, '')
+                      : apiConfig.lastSyncSummary || 'OK'}
+                  </span>
+                </div>
+              )}
+            </form>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#FAF8F5] border border-[#EAE4DC]">
               <div className="space-y-2">
                 <p className="text-xs text-[#5D6660]">
-                  Tu peux importer plusieurs fichiers CSV à la suite (ex. nouveaux mois + Pmax) : les
-                  données fusionnent automatiquement sans doublons.
+                  Tu peux aussi importer manuellement un fichier CSV Enedis (courbe 30 min, conso
+                  journalière ou Pmax) ou actualiser le calendrier EDF Tempo.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -375,7 +592,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    Choisir un CSV Enedis
+                    Importer un CSV
                   </button>
                   <button
                     type="button"
@@ -386,41 +603,39 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingTempo ? 'animate-spin' : ''}`} />
                     Jours Tempo EDF
                   </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSeedDemo()}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-[#DDD6CC] text-xs font-semibold text-[#8E5B0E] cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Démo 90 j
+                  </button>
                 </div>
               </div>
 
-              <div className="pt-2.5 border-t border-[#EAE4DC] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleSeedDemo()}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#8E5B0E] hover:underline cursor-pointer"
+                  onClick={() => void handleClearData(true)}
+                  className="text-xs text-[#6B746E] hover:underline cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Charger démo 90 j
+                  Retirer démo
                 </button>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleClearData(true)}
-                    className="text-xs text-[#6B746E] hover:underline cursor-pointer"
-                  >
-                    Retirer démo
-                  </button>
-                  <span className="text-[#D4CCC1]">·</span>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleClearData(false)}
-                    className="text-xs font-semibold text-[#B93838] hover:underline cursor-pointer"
-                  >
-                    Tout effacer
-                  </button>
-                </div>
+                <span className="text-[#D4CCC1]">·</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleClearData(false)}
+                  className="text-xs font-semibold text-[#B93838] hover:underline cursor-pointer"
+                >
+                  Tout effacer
+                </button>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -461,71 +676,93 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
         </div>
       )}
 
-      {/* Empty State: Simple 2-step CSV onboarding (ZERO API mention!) */}
+      {/* Empty State: Simple 2-step Linky Auto-Sync Onboarding */}
       {!loading && analytics && !hasData && subTab !== 'tariffs' && (
-        <div className="bg-white rounded-2xl border border-[#EAE4DC] p-5 sm:p-8 max-w-2xl mx-auto space-y-6">
-          <div className="text-center space-y-2">
-            <div className="w-13 h-13 rounded-2xl bg-[#FFF5E2] text-[#D4942A] flex items-center justify-center mx-auto">
-              <Zap className="w-7 h-7" />
+        <div className="bg-white rounded-2xl border border-[#EAE4DC] p-5 sm:p-7 max-w-2xl mx-auto space-y-5">
+          <div className="text-center space-y-1.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#FFF5E2] text-[#D4942A] flex items-center justify-center mx-auto">
+              <Zap className="w-6 h-6" />
             </div>
             <h2 className="font-serif-display text-xl sm:text-2xl font-bold text-[#1F2421]">
-              Trouve l’abonnement le moins cher en 2 étapes
+              Connecte ton Linky en 30 secondes
             </h2>
             <p className="text-xs sm:text-sm text-[#5D6660] max-w-md mx-auto">
-              Pas besoin d’API : importe simplement ton export CSV gratuit depuis ton espace client
-              Enedis.
+              Ben’Ménage récupère ta courbe <strong>30 min</strong> immédiatement puis se met à jour{' '}
+              <strong>automatiquement chaque matin</strong>.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#EAE4DC] space-y-1.5">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#1F2421] text-white text-xs font-bold">
-                1
-              </span>
-              <h3 className="text-sm font-bold text-[#1F2421]">Télécharge ton CSV sur Enedis</h3>
-              <p className="text-xs text-[#5D6660] leading-relaxed">
-                Sur{' '}
+          <form onSubmit={(e) => void handleLinkySync(e)} className="space-y-4">
+            <div className="p-3.5 rounded-xl bg-[#F5FAF7] border border-[#CFE4D8] text-xs text-[#3C5B4B] space-y-1">
+              <div>
+                <strong>1.</strong> Ouvre{' '}
                 <a
-                  href="https://mon-compte-particulier.enedis.fr"
+                  href="https://conso.boris.sh"
                   target="_blank"
                   rel="noreferrer"
-                  className="font-semibold text-[#3D7A5E] underline"
+                  className="font-bold text-[#24533E] underline inline-flex items-center gap-0.5"
                 >
-                  mon-compte-particulier.enedis.fr
+                  conso.boris.sh
+                  <ExternalLink className="w-3 h-3" />
                 </a>{' '}
-                → <em>Mes mesures → Télécharger mes données</em> (Consommation horaire).
-              </p>
+                → clique <strong>Obtenir un token</strong> (gratuit, officiel via ton compte Enedis).
+              </div>
+              <div>
+                <strong>2.</strong> Colle ton <strong>PRM (14 chiffres)</strong> et ton{' '}
+                <strong>Token</strong> ci-dessous :
+              </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#F5FAF7] border border-[#CFE4D8] space-y-1.5">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#3D7A5E] text-white text-xs font-bold">
-                2
-              </span>
-              <h3 className="text-sm font-bold text-[#1F2421]">Importe le fichier ici</h3>
-              <p className="text-xs text-[#3C5B4B] leading-relaxed">
-                L’appli compare aussitôt toutes les offres EDF (Base, HP/HC, Tempo, Zen) et calcule
-                tes économies exactes.
-              </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                inputMode="numeric"
+                value={apiPrm}
+                onChange={(e) => setApiPrm(e.target.value)}
+                placeholder="N° PRM / PDL (14 chiffres)"
+                className="px-3.5 py-2.5 rounded-xl border border-[#DDD6CC] text-sm"
+                required
+              />
+              <input
+                type="password"
+                value={apiToken}
+                onChange={(e) => setApiToken(e.target.value)}
+                placeholder="Token conso.boris.sh"
+                className="px-3.5 py-2.5 rounded-xl border border-[#DDD6CC] text-sm"
+                required={!apiConfig?.tokenConfigured}
+              />
             </div>
-          </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+            <button
+              type="submit"
+              disabled={syncingLinky}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncingLinky ? 'animate-spin' : ''}`} />
+              {syncingLinky
+                ? 'Récupération de ta courbe 30 min…'
+                : 'Connecter & synchroniser (synchro auto chaque matin)'}
+            </button>
+          </form>
+
+          <div className="pt-3 border-t border-[#F1ECE5] flex flex-wrap items-center justify-center gap-4 text-xs">
             <button
               type="button"
               disabled={busy}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#3D7A5E] hover:bg-[#2E5F48] text-white text-sm font-semibold shadow-sm cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 font-semibold text-[#3F4842] hover:text-[#3D7A5E] cursor-pointer"
             >
-              <Upload className="w-4 h-4" />
-              Importer mon CSV Enedis
+              <Upload className="w-3.5 h-3.5" />
+              Ou importer un fichier CSV
             </button>
+            <span className="text-[#D4CCC1]">·</span>
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleSeedDemo()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#FAF8F5] border border-[#DDD6CC] hover:border-[#3D7A5E] text-[#1F2421] text-sm font-semibold cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 font-semibold text-[#8E5B0E] hover:underline cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 text-[#D4942A]" />
+              <Sparkles className="w-3.5 h-3.5" />
               Tester avec des données démo
             </button>
           </div>

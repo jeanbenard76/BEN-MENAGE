@@ -204,26 +204,35 @@ router.delete('/data', (req, res) => {
   res.json({ ok: true });
 });
 
-// External Linky API config (Conso API / MyElectricalData)
+// External Linky API config (Conso API / MyElectricalData) + daily auto-sync status
 router.get('/api-config', (_req, res) => {
   const provider = getSetting('energy_api_provider', 'conso_api');
   const prm = getSetting('energy_prm', '');
   const token = getSetting('energy_api_token', '');
   const hcRanges = getSetting('energy_hc_ranges', '22:00-06:00');
+  const autoSync = getSetting('energy_auto_sync', 'true') !== 'false';
+  const lastSyncAt = getSetting('energy_last_sync_at', '') || null;
+  const lastSyncStatus = getSetting('energy_last_sync_status', '') || null;
+  const lastSyncSummary = getSetting('energy_last_sync_summary', '') || null;
   res.json({
     provider,
     prm,
     tokenConfigured: Boolean(token && token.length > 0),
     hcRanges,
+    autoSync,
+    lastSyncAt,
+    lastSyncStatus,
+    lastSyncSummary,
   });
 });
 
 router.put('/api-config', (req, res) => {
   const schema = z.object({
     provider: z.enum(['conso_api', 'myelectricaldata']).optional(),
-    prm: z.string().trim().max(20).optional(),
-    token: z.string().trim().max(300).optional(),
+    prm: z.string().trim().max(24).optional(),
+    token: z.string().trim().max(400).optional(),
     hcRanges: z.string().trim().max(80).optional(),
+    autoSync: z.boolean().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -231,9 +240,12 @@ router.put('/api-config', (req, res) => {
     return;
   }
   if (parsed.data.provider) setSetting('energy_api_provider', parsed.data.provider);
-  if (parsed.data.prm !== undefined) setSetting('energy_prm', parsed.data.prm);
+  if (parsed.data.prm !== undefined) setSetting('energy_prm', parsed.data.prm.replace(/\s+/g, ''));
   if (parsed.data.token) setSetting('energy_api_token', parsed.data.token);
   if (parsed.data.hcRanges) setSetting('energy_hc_ranges', parsed.data.hcRanges);
+  if (parsed.data.autoSync !== undefined) {
+    setSetting('energy_auto_sync', parsed.data.autoSync ? 'true' : 'false');
+  }
   res.json({ ok: true });
 });
 
@@ -244,19 +256,35 @@ router.post('/sync-api', async (req, res) => {
     return;
   }
   const provider = rawProvider;
-  const prm = String(req.body?.prm || getSetting('energy_prm', '')).trim();
+  const prm = String(req.body?.prm || getSetting('energy_prm', '')).replace(/\s+/g, '');
   const token = String(req.body?.token || getSetting('energy_api_token', '')).trim();
-  const days = Math.min(365, Math.max(1, Number(req.body?.days || 30) || 30));
+  const days = Math.min(365, Math.max(7, Number(req.body?.days || 30) || 30));
 
   if (!prm || !token) {
     res.status(400).json({ error: 'Renseigne ton numéro PRM (14 chiffres) et ton token API.' });
     return;
   }
   try {
+    // Persist credentials cleanly when supplied directly on sync
+    if (req.body?.provider) setSetting('energy_api_provider', provider);
+    if (req.body?.prm) setSetting('energy_prm', prm);
+    if (req.body?.token) setSetting('energy_api_token', token);
+    if (req.body?.autoSync !== undefined) {
+      setSetting('energy_auto_sync', req.body.autoSync ? 'true' : 'false');
+    }
+
     const result = await syncFromExternalApi({ provider, prm, token, days });
+    // Also refresh EDF Tempo calendar silently
+    try {
+      await syncTempoCalendar();
+    } catch {
+      // non-fatal
+    }
     res.json({ ok: true, result });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Erreur de synchronisation API';
+    setSetting('energy_last_sync_at', new Date().toISOString());
+    setSetting('energy_last_sync_status', `error: ${msg.slice(0, 180)}`);
     res.status(400).json({ error: msg });
   }
 });

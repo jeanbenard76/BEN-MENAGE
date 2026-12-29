@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import nodemailer from 'nodemailer';
 import { db, getAllSettings, setSetting } from './db.js';
 import { addDays, diffDays, formatFrenchDate, getLocalTimeParts, getTodayDateStr } from './utils/dates.js';
+import { runScheduledEnergySync } from './services/energyService.js';
 
 export interface ReminderCandidate {
   id: number;
@@ -955,14 +956,41 @@ export async function sendTestEmail(targetEmail: string): Promise<void> {
 }
 
 export function startEmailScheduler(): cron.ScheduledTask {
-  // Check every 10 minutes if it's time to send today's single daily global digest (1x/day)
+  // Check every 10 minutes:
+  // 1) Automatic daily Linky sync (from 08:00 once Enedis publishes J-1, with 2h retry if Enedis is late)
+  // 2) Single daily global email recap (1x/day at configured time, e.g. 08:30)
   const task = cron.schedule('*/10 * * * *', async () => {
+    const { dateStr, hour, minute } = getLocalTimeParts();
+    const currentTotalMin = hour * 60 + minute;
+
+    // 1. Automatic daily Linky sync (runs starting 08:00 local time, before 08:30 email digest)
+    try {
+      const settings = getAllSettings();
+      const autoSyncOn = settings.energy_auto_sync !== 'false';
+      const hasLinkyCreds = Boolean(
+        (settings.energy_prm || '').trim() && (settings.energy_api_token || '').trim()
+      );
+      if (autoSyncOn && hasLinkyCreds && settings.energy_last_auto_sync_date !== dateStr && currentTotalMin >= 8 * 60) {
+        const lastAttemptMs = Number(settings.energy_last_auto_sync_attempt_ms || 0);
+        const twoHoursMs = 2 * 60 * 60 * 1000;
+        if (Date.now() - lastAttemptMs >= twoHoursMs) {
+          setSetting('energy_last_auto_sync_attempt_ms', String(Date.now()));
+          const syncRes = await runScheduledEnergySync();
+          if (syncRes.synced) {
+            setSetting('energy_last_auto_sync_date', dateStr);
+            console.log(`[Scheduler/Energy] ${dateStr} — ${syncRes.message}`);
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[Scheduler/Energy] Erreur synchro auto Linky (nouvel essai dans 2h):', err);
+    }
+
+    // 2. Daily global email recap
     try {
       const settings = getAllSettings();
       if (settings.email_enabled !== 'true') return;
       if (!(settings.smtp_host || '').trim()) return;
-
-      const { dateStr, hour, minute } = getLocalTimeParts();
       if (settings.last_scheduler_run_date === dateStr) return;
 
       const [targetHStr, targetMStr] = (settings.email_check_time || '08:30').split(':');
@@ -970,8 +998,6 @@ export function startEmailScheduler(): cron.ScheduledTask {
       const parsedM = Number.parseInt(targetMStr ?? '', 10);
       const targetH = Number.isFinite(parsedH) && parsedH >= 0 && parsedH <= 23 ? parsedH : 8;
       const targetM = Number.isFinite(parsedM) && parsedM >= 0 && parsedM <= 59 ? parsedM : 30;
-
-      const currentTotalMin = hour * 60 + minute;
       const targetTotalMin = targetH * 60 + targetM;
 
       if (currentTotalMin < targetTotalMin) return;
@@ -985,6 +1011,6 @@ export function startEmailScheduler(): cron.ScheduledTask {
       console.error('[Scheduler] Erreur lors de l’envoi automatique:', err);
     }
   });
-  console.log('[Scheduler] Planificateur de récap quotidien démarré (1×/jour, vérif. toutes les 10 min).');
+  console.log('[Scheduler] Planificateur quotidien démarré (Linky auto + récap email 1×/jour).');
   return task;
 }
