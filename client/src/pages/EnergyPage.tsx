@@ -408,6 +408,137 @@ function ExplicitLoadCurveChart({
   );
 }
 
+// ==================== HOURLY AVERAGE PROFILE SVG CHART ====================
+function HourlyProfileChart({
+  hourlyProfile,
+}: {
+  hourlyProfile: EnergyAnalytics['hourlyProfile'];
+}) {
+  const [hoveredHour, setHoveredHour] = useState<number | null>(null);
+  if (hourlyProfile.length === 0) return null;
+
+  const W = 520;
+  const H = 178;
+  const padL = 44;
+  const padR = 10;
+  const padT = 14;
+  const padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const maxW = Math.max(200, ...hourlyProfile.map((h) => h.avgPowerW));
+  const stepW = maxW <= 500 ? 100 : maxW <= 1200 ? 250 : maxW <= 2500 ? 500 : 1000;
+  const yMax = Math.ceil((maxW * 1.1) / stepW) * stepW;
+  const yTicks: number[] = [];
+  for (let v = 0; v <= yMax; v += stepW) yTicks.push(v);
+
+  const slotW = plotW / 24;
+  const barW = Math.max(6, slotW - 4);
+  const yOf = (w: number) => padT + plotH - Math.min(1, Math.max(0, w / yMax)) * plotH;
+
+  const peakItem = hourlyProfile.reduce(
+    (best, h) => (h.avgPowerW > best.avgPowerW ? h : best),
+    hourlyProfile[0]
+  );
+  const active =
+    hoveredHour !== null
+      ? hourlyProfile.find((h) => h.hour === hoveredHour) || peakItem
+      : peakItem;
+
+  return (
+    <div className="space-y-2">
+      {active && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#F7F5F1] border border-[#E6E1D9] text-[11px] tabular-nums">
+          <span className="font-semibold text-[#181C19]">
+            {hoveredHour !== null ? 'Tranche' : 'Heure la plus chargée'} :{' '}
+            {String(active.hour).padStart(2, '0')}h–{String((active.hour + 1) % 24).padStart(2, '0')}h (
+            {active.isHc ? 'HC' : 'HP'})
+          </span>
+          <span className="text-[#4E5751]">
+            Moy. <strong className="text-[#181C19]">{active.avgPowerW} W</strong> · Pic{' '}
+            <strong className="text-[#181C19]">{active.maxPowerW} W</strong>
+          </span>
+        </div>
+      )}
+
+      <div className="w-full overflow-x-auto">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[380px] h-auto select-none">
+          {yTicks.map((v) => {
+            const y = yOf(v);
+            return (
+              <g key={v}>
+                <line
+                  x1={padL}
+                  x2={W - padR}
+                  y1={y}
+                  y2={y}
+                  stroke={v === 0 ? '#CFC9BF' : '#EFECE6'}
+                  strokeWidth={1}
+                />
+                <text
+                  x={padL - 6}
+                  y={y + 3}
+                  textAnchor="end"
+                  fontSize="9"
+                  fill="#6B746E"
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                >
+                  {v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}`}
+                </text>
+              </g>
+            );
+          })}
+
+          {hourlyProfile.map((h) => {
+            const x = padL + h.hour * slotW + (slotW - barW) / 2;
+            const y = yOf(h.avgPowerW);
+            const barH = Math.max(1, padT + plotH - y);
+            const isSel = hoveredHour === h.hour;
+            return (
+              <g
+                key={h.hour}
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredHour(h.hour)}
+                onMouseLeave={() => setHoveredHour(null)}
+                onClick={() => setHoveredHour(isSel ? null : h.hour)}
+              >
+                <rect
+                  x={padL + h.hour * slotW}
+                  y={padT}
+                  width={slotW}
+                  height={plotH}
+                  fill={isSel ? 'rgba(24,28,25,0.04)' : 'transparent'}
+                />
+                <rect
+                  x={x}
+                  y={y}
+                  width={barW}
+                  height={barH}
+                  rx={1.5}
+                  fill={h.isHc ? '#1F5B43' : '#8F9C94'}
+                  opacity={hoveredHour === null || isSel ? 1 : 0.65}
+                />
+                {h.hour % 2 === 0 && (
+                  <text
+                    x={padL + h.hour * slotW + slotW / 2}
+                    y={H - 8}
+                    textAnchor="middle"
+                    fontSize="9"
+                    fill="#5D6660"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  >
+                    {String(h.hour).padStart(2, '0')}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+    </div>
+  );
+}
+
 // ==================== HISTORICAL TARIFF EVOLUTION SVG CHART ====================
 function TariffHistoryChart({ history }: { history: TariffHistoryEntry[] }) {
   if (history.length < 2) return null;
@@ -805,7 +936,6 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
   );
 
   const maxDailyKwh = Math.max(1, ...(analytics?.dailySeries.map((d) => d.kwh) || [1]));
-  const maxHourlyW = Math.max(1, ...(analytics?.hourlyProfile.map((h) => h.avgPowerW) || [1]));
   const simModified =
     shiftPct > 0 || redReductionPct > 0 || Boolean(dateFrom) || Boolean(dateTo) || powerKva !== 6;
 
@@ -1401,28 +1531,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                 </h3>
                 <span className="text-[11px] text-[#656E68]">Puissance moyenne (W)</span>
               </div>
-              <div className="overflow-x-auto no-scrollbar">
-                <div className="flex items-end gap-1 h-32 min-w-[400px] pt-2">
-                  {analytics.hourlyProfile.map((h) => {
-                    const pct = Math.max(4, Math.round((h.avgPowerW / maxHourlyW) * 100));
-                    return (
-                      <div
-                        key={h.hour}
-                        title={`${String(h.hour).padStart(2, '0')}h : moy. ${h.avgPowerW} W · pic ${h.maxPowerW} W`}
-                        className="flex-1 flex flex-col items-center gap-1 h-full justify-end"
-                      >
-                        <div
-                          className={`w-full rounded-t-xs ${h.isHc ? 'bg-[#1F5B43]' : 'bg-[#8F9C94]'}`}
-                          style={{ height: `${pct}%` }}
-                        />
-                        <span className="text-[9px] text-[#656E68] tabular-nums">
-                          {h.hour % 2 === 0 ? String(h.hour).padStart(2, '0') : ''}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <HourlyProfileChart hourlyProfile={analytics.hourlyProfile} />
             </div>
 
             <div className="bg-white rounded-xl border border-[#E4DFD7] p-4 sm:p-5 space-y-3">
