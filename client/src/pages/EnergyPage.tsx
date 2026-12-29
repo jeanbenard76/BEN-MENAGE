@@ -549,7 +549,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
   const [apiProvider, setApiProvider] = useState<'conso_api' | 'myelectricaldata'>('conso_api');
   const [apiPrm, setApiPrm] = useState('');
   const [apiToken, setApiToken] = useState('');
-  const [apiDays, setApiDays] = useState<number>(90);
+  const [apiDays, setApiDays] = useState<number>(730);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
   const [syncingLinky, setSyncingLinky] = useState(false);
   const [syncingTempo, setSyncingTempo] = useState(false);
@@ -659,7 +659,9 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
       setCurveDate('');
       setShowDataPanel(false);
       onToast(
-        `Synchro terminée : ${res.result.loadCurvePoints.toLocaleString('fr-FR')} points (30 min), ${res.result.dailyDays} jours.`
+        res.result.partial
+          ? `${res.result.loadCurvePoints.toLocaleString('fr-FR')} points 30 min archivés (limite API atteinte — recliquez pour poursuivre l’historique plus ancien).`
+          : `Archivé : ${res.result.loadCurvePoints.toLocaleString('fr-FR')} nouveaux points (30 min), ${res.result.dailyDays} j.`
       );
       await loadAll();
     } catch (err) {
@@ -941,17 +943,17 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-[#4E5751] mb-1">
-                    Profondeur d’import
+                    Rattrapage d’historique (30 min archivé sans limite)
                   </label>
                   <select
                     value={apiDays}
                     onChange={(e) => setApiDays(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-lg border border-[#D8D2C8] text-sm bg-white"
                   >
-                    <option value={14}>14 jours (rapide)</option>
-                    <option value={30}>30 jours (pas 30 min)</option>
-                    <option value={90}>90 jours (pas 30 min)</option>
-                    <option value={365}>365 jours (90 j en 30 min + 1 an/j)</option>
+                    <option value={730}>Tout l’historique Enedis (jusqu’à 2 ans en 30 min)</option>
+                    <option value={365}>1 an complet (365 j en 30 min)</option>
+                    <option value={90}>90 derniers jours (30 min)</option>
+                    <option value={14}>14 derniers jours (rapide)</option>
                   </select>
                 </div>
                 <div>
@@ -1145,7 +1147,7 @@ export function EnergyPage({ onToast }: EnergyPageProps) {
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1F5B43] hover:bg-[#174634] text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-4 h-4 ${syncingLinky ? 'animate-spin' : ''}`} />
-                {syncingLinky ? 'Synchronisation…' : 'Connecter et importer (90 j)'}
+                {syncingLinky ? 'Récupération en cours…' : 'Connecter et archiver tout l’historique (30 min)'}
               </button>
               <button
                 type="button"

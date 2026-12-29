@@ -557,14 +557,23 @@ function storeStructuredPoints(
 }
 
 /**
- * Syncs Linky data from Conso API (conso.boris.sh) or MyElectricalData (myelectricaldata.fr)
+ * Syncs Linky data from Conso API (conso.boris.sh) or MyElectricalData (myelectricaldata.fr).
+ * Preserves ALL historical 30-min load curves permanently in SQLite (up to 730 days backfill).
+ * Walks backwards in 7-day chunks, skipping already-stored historical weeks and stopping cleanly
+ * once Enedis returns 4 consecutive empty weeks (before move-in / consent start).
  */
 export async function syncFromExternalApi(params: {
   provider: 'conso_api' | 'myelectricaldata';
   prm: string;
   token: string;
   days: number;
-}): Promise<{ loadCurvePoints: number; dailyDays: number; pmaxDays: number }> {
+}): Promise<{
+  loadCurvePoints: number;
+  dailyDays: number;
+  pmaxDays: number;
+  skippedWeeks: number;
+  partial: boolean;
+}> {
   const { provider, token, days } = params;
   const prm = params.prm.replace(/\s+/g, '');
   if (!/^\d{14}$/.test(prm)) {
@@ -572,8 +581,7 @@ export async function syncFromExternalApi(params: {
   }
 
   const endDate = getTodayDateStr();
-  const clampedDays = Math.min(Math.max(days, 7), 365);
-  const startDate = addDays(endDate, -clampedDays);
+  const clampedDays = Math.min(Math.max(days, 7), 730);
 
   const headers: Record<string, string> = {
     Authorization: provider === 'myelectricaldata' ? token : `Bearer ${token}`,
@@ -584,6 +592,7 @@ export async function syncFromExternalApi(params: {
   let loadCurvePoints = 0;
   let dailyDays = 0;
   let pmaxDays = 0;
+  let skippedWeeks = 0;
   const syncErrState: { lastHttpError: { status: number; detail: string } | null } = {
     lastHttpError: null,
   };
@@ -642,16 +651,31 @@ export async function syncFromExternalApi(params: {
     return null;
   }
 
-  // Enedis load curve API restricts each call to 7 days -> chunk by 7 days (up to 90 days for 30-min curve)
-  const loadCurveDays = Math.min(clampedDays, 90);
-  let chunkIndex = 0;
-  for (let offset = loadCurveDays; offset > 0; offset -= 7) {
-    if (rateLimited) break;
-    if (chunkIndex > 0) await sleep(220);
-    chunkIndex++;
+  // Enedis load curve API restricts each call to 7 days -> walk backwards across the FULL requested depth (up to 730 days)
+  const countChunkStmt = db.prepare(
+    'SELECT COUNT(*) as c FROM energy_readings WHERE date >= ? AND date < ?'
+  );
+  let apiCallCount = 0;
+  let consecutiveEmptyChunks = 0;
 
-    const chunkStart = addDays(endDate, -offset);
-    const chunkEnd = addDays(endDate, -Math.max(0, offset - 7));
+  for (let daysAgo = 0; daysAgo < clampedDays; daysAgo += 7) {
+    if (rateLimited) break;
+    const chunkEnd = addDays(endDate, -daysAgo);
+    const chunkStart = addDays(endDate, -Math.min(clampedDays, daysAgo + 7));
+
+    // Skip already-archived historical weeks (keep refreshing the latest 7 days so new J-1 arrives)
+    if (daysAgo >= 7) {
+      const existingCount = (countChunkStmt.get(chunkStart, chunkEnd) as { c: number }).c;
+      if (existingCount >= 280) {
+        skippedWeeks++;
+        consecutiveEmptyChunks = 0;
+        continue;
+      }
+    }
+
+    if (apiCallCount > 0) await sleep(180);
+    apiCallCount++;
+
     const data =
       provider === 'conso_api'
         ? await fetchWithFallback(
@@ -661,49 +685,61 @@ export async function syncFromExternalApi(params: {
         : await fetchWithFallback(
             `https://www.myelectricaldata.fr/consumption_load_curve/${encodeURIComponent(prm)}/start/${chunkStart}/end/${chunkEnd}/`
           );
+
+    let chunkInserted = 0;
     if (data) {
       try {
         const res = importEnergyText(JSON.stringify(data), provider);
-        loadCurvePoints += res.insertedReadings;
+        chunkInserted = res.insertedReadings;
+        loadCurvePoints += chunkInserted;
       } catch {
-        // ignore empty chunk (e.g. days before hourly consent was activated)
+        // empty chunk
       }
+    }
+
+    if (chunkInserted > 0) {
+      consecutiveEmptyChunks = 0;
+    } else if (!rateLimited) {
+      consecutiveEmptyChunks++;
+      // After 4 consecutive empty weeks (~1 month with zero 30-min data), stop walking further back
+      if (consecutiveEmptyChunks >= 4 && daysAgo >= 21) break;
     }
   }
 
-  // Daily consumption over full range
-  if (!rateLimited) {
-    await sleep(220);
+  // Daily consumption & Pmax over full requested range (chunked in 365-day windows per Enedis limit)
+  for (let daysAgo = 0; daysAgo < clampedDays && !rateLimited; daysAgo += 365) {
+    const winEnd = addDays(endDate, -daysAgo);
+    const winStart = addDays(endDate, -Math.min(clampedDays, daysAgo + 365));
+
+    await sleep(180);
     const dailyData =
       provider === 'conso_api'
         ? await fetchWithFallback(
-            `https://conso.boris.sh/api/consommation_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${startDate}&dateFin=${endDate}`,
-            `https://conso.boris.sh/api/daily_consumption?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
+            `https://conso.boris.sh/api/consommation_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${winStart}&dateFin=${winEnd}`,
+            `https://conso.boris.sh/api/daily_consumption?prm=${encodeURIComponent(prm)}&start=${winStart}&end=${winEnd}`
           )
         : await fetchWithFallback(
-            `https://www.myelectricaldata.fr/daily_consumption/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`
+            `https://www.myelectricaldata.fr/daily_consumption/${encodeURIComponent(prm)}/start/${winStart}/end/${winEnd}/`
           );
     if (dailyData) {
       try {
         const res = importEnergyText(JSON.stringify(dailyData), provider);
-        dailyDays = res.insertedDays;
+        dailyDays += res.insertedDays;
       } catch {
         // ignore
       }
     }
-  }
 
-  // Daily max power (Pmax) over full range
-  if (!rateLimited) {
-    await sleep(220);
+    if (rateLimited) break;
+    await sleep(180);
     const pmaxData =
       provider === 'conso_api'
         ? await fetchWithFallback(
-            `https://conso.boris.sh/api/puissance_conso_max_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${startDate}&dateFin=${endDate}`,
-            `https://conso.boris.sh/api/consumption_max_power?prm=${encodeURIComponent(prm)}&start=${startDate}&end=${endDate}`
+            `https://conso.boris.sh/api/puissance_conso_max_quotidienne?pointId=${encodeURIComponent(prm)}&dateDebut=${winStart}&dateFin=${winEnd}`,
+            `https://conso.boris.sh/api/consumption_max_power?prm=${encodeURIComponent(prm)}&start=${winStart}&end=${winEnd}`
           )
         : await fetchWithFallback(
-            `https://www.myelectricaldata.fr/consumption_max_power/${encodeURIComponent(prm)}/start/${startDate}/end/${endDate}/`
+            `https://www.myelectricaldata.fr/consumption_max_power/${encodeURIComponent(prm)}/start/${winStart}/end/${winEnd}/`
           );
     if (pmaxData) {
       try {
@@ -742,7 +778,7 @@ export async function syncFromExternalApi(params: {
     }
   }
 
-  if (loadCurvePoints === 0 && dailyDays === 0 && pmaxDays === 0) {
+  if (loadCurvePoints === 0 && dailyDays === 0 && pmaxDays === 0 && skippedWeeks === 0) {
     if (rateLimited) {
       throw new Error('Limite temporaire Conso API atteinte (HTTP 429). Réessaie dans quelques minutes.');
     }
@@ -754,12 +790,14 @@ export async function syncFromExternalApi(params: {
   }
 
   const nowIso = new Date().toISOString();
-  const summaryLabel = `${loadCurvePoints} pts (30 min) · ${dailyDays} j · ${pmaxDays} Pmax`;
+  const summaryLabel = `${loadCurvePoints} pts (30 min) · ${dailyDays} j · ${pmaxDays} Pmax${
+    rateLimited ? ' (partiel, recliquez pour poursuivre)' : ''
+  }`;
   setSetting('energy_last_sync_at', nowIso);
-  setSetting('energy_last_sync_status', 'ok');
+  setSetting('energy_last_sync_status', rateLimited ? 'partial' : 'ok');
   setSetting('energy_last_sync_summary', summaryLabel);
 
-  return { loadCurvePoints, dailyDays, pmaxDays };
+  return { loadCurvePoints, dailyDays, pmaxDays, skippedWeeks, partial: rateLimited };
 }
 
 let energyAutoSyncInFlight = false;

@@ -525,7 +525,13 @@ export const api = {
   }) =>
     request<{
       ok: boolean;
-      result: { loadCurvePoints: number; dailyDays: number; pmaxDays: number };
+      result: {
+        loadCurvePoints: number;
+        dailyDays: number;
+        pmaxDays: number;
+        skippedWeeks?: number;
+        partial?: boolean;
+      };
     }>('/api/energy/sync-api', {
       method: 'POST',
       body: JSON.stringify(payload || {}),

@@ -273,7 +273,7 @@ router.post('/sync-api', async (req, res) => {
   const provider = rawProvider;
   const prm = String(req.body?.prm || getSetting('energy_prm', '')).replace(/\s+/g, '');
   const token = String(req.body?.token || getSetting('energy_api_token', '')).trim();
-  const days = Math.min(365, Math.max(7, Number(req.body?.days || 30) || 30));
+  const days = Math.min(730, Math.max(7, Number(req.body?.days || 730) || 730));
 
   if (!prm || !token) {
     res.status(400).json({ error: 'Renseigne ton numéro PRM (14 chiffres) et ton token API.' });
